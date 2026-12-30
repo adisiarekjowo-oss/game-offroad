@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { state } from './state.js';
-import { AVAILABLE_MAPS, forestTrailX } from './maps.js';
-import { hemiLight, renderer, scene, sun } from './scene.js';
+import { AVAILABLE_MAPS, getTrailOffset } from './maps.js';
+import { camera, hemiLight, renderer, scene, sun } from './scene.js';
 import { chassisBody, groundMat, world } from './physics.js';
 
 export const trees = [];
@@ -27,8 +27,6 @@ const grassBladeMaterial = new THREE.MeshStandardMaterial({
   side: THREE.DoubleSide,
 });
 
-const sizeX = 224;
-const sizeZ = 336;
 const elemSize = 1;
 
 export let activeMap = AVAILABLE_MAPS[0];
@@ -135,11 +133,136 @@ function createTerrainMaterial(type, { vertexColors = true, side = THREE.FrontSi
   return material;
 }
 
+export const REST_AREA_RADIUS = 6;
+const SCENERY_CHUNK = 20;
+const sceneryChunks = new Map();
+const activeChunks = new Set();
+
+function addSceneryBody(body) {
+  const key = Math.floor(body.position.z / SCENERY_CHUNK);
+  if (!sceneryChunks.has(key)) sceneryChunks.set(key, []);
+  sceneryChunks.get(key).push(body);
+}
+
+/** Keeps only trees and rocks near the car in the physics world */
+export function streamScenery(z) {
+  const center = Math.floor(z / SCENERY_CHUNK);
+  for (const key of activeChunks) {
+    if (Math.abs(key - center) <= 1) continue;
+    sceneryChunks.get(key).forEach((body) => world.removeBody(body));
+    activeChunks.delete(key);
+  }
+  for (let key = center - 1; key <= center + 1; key++) {
+    if (activeChunks.has(key) || !sceneryChunks.has(key)) continue;
+    sceneryChunks.get(key).forEach((body) => world.addBody(body));
+    activeChunks.add(key);
+  }
+}
+
 export function getTerrainHeight(x, z) {
   const h = activeMap.heightFn(x, z);
   const campDistSq = x * x + (z - 6) * (z - 6);
   const campFlatten = Math.exp(-campDistSq / 210);
   return h * (1 - campFlatten);
+}
+
+/** Trail surface height, ignoring gorges under bridges */
+export function getTrailHeight(z) {
+  const x = activeMap.routeX(z);
+  return activeMap.trailHeight(z) * (1 - Math.exp(-(x * x + (z - 6) ** 2) / 210));
+}
+
+export function isInRestArea(x, z) {
+  const restZ = activeMap.restArea.z;
+  return Math.hypot(x - activeMap.routeX(restZ), z - restZ) < REST_AREA_RADIUS;
+}
+
+export function isOnMud(x, z, margin = 1) {
+  if (activeMap.mudZones.some((zone) => Math.hypot(x - zone.x, z - zone.z) < zone.r * margin)) return true;
+  return (activeMap.mudSections || []).some(
+    ({ from, to }) => z > from && z < to && Math.abs(getTrailOffset(activeMap, x, z)) < activeMap.halfWidth(z)
+  );
+}
+
+function addTrailBody(shape, position, quaternion) {
+  const body = new CANNON.Body({ mass: 0, material: groundMat });
+  body.addShape(shape);
+  body.position.copy(position);
+  if (quaternion) body.quaternion.copy(quaternion);
+  world.addBody(body);
+  mapPhysicsBodies.push(body);
+}
+
+/** Canopy with fuel pumps, a cabin and a bench beside the trail */
+function buildRestArea() {
+  const { z, side } = activeMap.restArea;
+  const x = activeMap.routeX(z);
+  const heading = Math.atan(activeMap.routeX(z + 0.5) - activeMap.routeX(z - 0.5));
+  const box = (w, h, d, color, px, py, pz, extra = {}) => {
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(w, h, d),
+      new THREE.MeshStandardMaterial({ color, roughness: 0.85, ...extra })
+    );
+    mesh.position.set(px, py, pz);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  };
+
+  const group = new THREE.Group();
+  const offset = side * 7.4;
+  group.position.set(x + Math.cos(heading) * offset, 0, z - Math.sin(heading) * offset);
+  group.position.y = getTerrainHeight(group.position.x, group.position.z) + 0.1;
+  group.rotation.y = heading;
+
+  box(3.6, 3, 9.5, 0x77736a, 0, -1.5, 0);
+  for (const px of [-1.5, 1.5]) for (const pz of [-4.2, 0.6]) box(0.16, 3.2, 0.16, 0xd8d8d0, px, 1.6, pz);
+  box(3.9, 0.28, 5.6, 0xc8452f, 0, 3.3, -1.8);
+  for (const pz of [-3, -0.8]) {
+    box(0.6, 1.5, 0.5, 0xe8e4d8, -side * 0.6, 0.75, pz);
+    box(0.62, 0.35, 0.3, 0x1d2a33, -side * 0.6, 1.2, pz);
+  }
+  box(2.8, 2.4, 2.8, 0x6d4d32, side * 0.3, 1.2, 3);
+  box(3.3, 0.22, 3.3, 0x2f3a2f, side * 0.3, 2.5, 3);
+  box(0.08, 0.8, 1.1, 0xffd98a, side * 0.3 - side * 1.42, 1.4, 3, { emissive: 0xffc35a, emissiveIntensity: 0.9 });
+  box(0.5, 0.12, 1.8, 0x8a6a45, -side * 1.5, 0.45, 3.4);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#c8452f';
+  context.fillRect(0, 0, 512, 128);
+  context.fillStyle = '#ffffff';
+  context.textAlign = 'center';
+  context.font = 'bold 50px Segoe UI, sans-serif';
+  context.fillText('REST AREA', 256, 56);
+  context.font = 'bold 36px Segoe UI, sans-serif';
+  context.fillText('ISI BENSIN & SERVIS', 256, 104);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  box(3.8, 0.95, 0.12, 0xffffff, 0, 3.9, -4.5, { map });
+
+  const lamp = new THREE.PointLight(0xffd9a0, 14, 18, 1.6);
+  lamp.position.set(0, 2.9, -1.8);
+  group.add(lamp);
+  mapGroup.add(group);
+  addTrailBody(
+    new CANNON.Box(new CANNON.Vec3(1.6, 1.6, 4.6)),
+    group.position.clone().setY(group.position.y + 1.6),
+    group.quaternion
+  );
+
+  const ring = new THREE.RingGeometry(REST_AREA_RADIUS - 0.35, REST_AREA_RADIUS, 56);
+  ring.rotateX(-Math.PI / 2);
+  const ringPosition = ring.attributes.position;
+  for (let i = 0; i < ringPosition.count; i++) {
+    const height = getTerrainHeight(x + ringPosition.getX(i), z + ringPosition.getZ(i));
+    ringPosition.setY(i, height + 0.14);
+  }
+  const ringMesh = new THREE.Mesh(ring, new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide }));
+  ringMesh.position.set(x, 0, z);
+  mapGroup.add(ringMesh);
 }
 
 function clearCurrentMap() {
@@ -148,6 +271,9 @@ function clearCurrentMap() {
     mapGroup.remove(obj);
   }
   mapPhysicsBodies.forEach((b) => world.removeBody(b));
+  activeChunks.forEach((key) => sceneryChunks.get(key).forEach((body) => world.removeBody(body)));
+  activeChunks.clear();
+  sceneryChunks.clear();
   mapPhysicsBodies = [];
   trees.length = 0;
   rocks.length = 0;
@@ -157,7 +283,6 @@ function clearCurrentMap() {
 export function buildMap(mapId) {
   activeMap = AVAILABLE_MAPS.find((m) => m.id === mapId) || AVAILABLE_MAPS[0];
   state.selectedMap = activeMap.id;
-  state.mudZones = activeMap.mudZones;
   state.checkpointStageIndex = -1;
 
   clearCurrentMap();
@@ -169,6 +294,11 @@ export function buildMap(mapId) {
     sun.intensity = activeMap.sunIntensity;
   }
   scene.fog.density = activeMap.fogDensity;
+  camera.far = activeMap.drawDistance || 400;
+  camera.updateProjectionMatrix();
+
+  const { sizeX = 224, sizeZ = 336, zMax = 168 } = activeMap;
+  const centerZ = zMax - ((sizeZ - 1) * elemSize) / 2;
 
   // 1. Heightfield physics
   const matrix = [];
@@ -176,17 +306,21 @@ export function buildMap(mapId) {
     matrix.push([]);
     for (let j = 0; j < sizeZ; j++) {
       const wx = (i - sizeX / 2) * elemSize;
-      const wz = -(j - sizeZ / 2) * elemSize;
+      const wz = zMax - j * elemSize;
       matrix[i].push(getTerrainHeight(wx, wz));
     }
   }
-  const hfShape = new CANNON.Heightfield(matrix, { elementSize: elemSize });
-  const hfBody = new CANNON.Body({ mass: 0, material: groundMat });
-  hfBody.addShape(hfShape);
-  hfBody.position.set(-(sizeX / 2) * elemSize, 0, (sizeZ / 2) * elemSize);
-  hfBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
-  world.addBody(hfBody);
-  mapPhysicsBodies.push(hfBody);
+  // cannon-es raycasts miss rows beyond a heightfield's width, so long maps use tiles
+  const tileRows = sizeX - 1;
+  for (let start = 0; start < sizeZ - 1; start += tileRows - 1) {
+    const tile = matrix.map((column) => column.slice(start, start + tileRows));
+    const hfBody = new CANNON.Body({ mass: 0, material: groundMat });
+    hfBody.addShape(new CANNON.Heightfield(tile, { elementSize: elemSize }));
+    hfBody.position.set(-(sizeX / 2) * elemSize, 0, zMax - start * elemSize);
+    hfBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+    world.addBody(hfBody);
+    mapPhysicsBodies.push(hfBody);
+  }
 
   // 2. Terrain mesh visual
   const terrainGeo = new THREE.PlaneGeometry(
@@ -207,20 +341,26 @@ export function buildMap(mapId) {
     const vx = posAttr.getX(i);
     const vz = posAttr.getZ(i);
     const worldX = vx - elemSize / 2;
-    const worldZ = vz + elemSize / 2;
+    const worldZ = vz + centerZ;
     const vy = getTerrainHeight(worldX, worldZ);
     posAttr.setY(i, vy);
     uvAttr.setXY(
       i,
       (uvAttr.getX(i) * terrainWidth - terrainWidth / 2 - elemSize / 2) / 6,
-      (uvAttr.getY(i) * terrainDepth - terrainDepth / 2 + elemSize / 2) / 6
+      (uvAttr.getY(i) * terrainDepth - terrainDepth / 2 + centerZ) / 6
     );
 
     const trailDistance = activeMap.routeX ? Math.abs(worldX - activeMap.routeX(worldZ)) : Infinity;
     const slopeX = (getTerrainHeight(worldX + 1, worldZ) - getTerrainHeight(worldX - 1, worldZ)) / 2;
     const slopeZ = (getTerrainHeight(worldX, worldZ + 1) - getTerrainHeight(worldX, worldZ - 1)) / 2;
     const slope = Math.hypot(slopeX, slopeZ);
-    if (activeMap.id === 'forest') {
+    if (activeMap.halfWidth) {
+      const side = Math.abs(getTrailOffset(activeMap, worldX, worldZ));
+      if (side < activeMap.halfWidth(worldZ)) colorTmp.setHex(activeMap.trailColor);
+      else if (slope > 1.1) colorTmp.setHex(activeMap.groundColorHigh);
+      else colorTmp.setHex(vy > 9 ? activeMap.groundColorMid : activeMap.groundColorLow);
+      colorTmp.multiplyScalar(0.9 + 0.12 * (0.5 + 0.5 * Math.sin(worldX * 0.73 + worldZ * 0.51)));
+    } else if (activeMap.id === 'forest') {
       if (trailDistance < 1.05) {
         colorTmp.setHex(0x51402f);
       } else if (trailDistance < 2.5) {
@@ -268,18 +408,43 @@ export function buildMap(mapId) {
   terrainGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   uvAttr.needsUpdate = true;
   terrainGeo.computeVertexNormals();
-
-  const terrainMesh = new THREE.Mesh(
-    terrainGeo,
-    createTerrainMaterial(activeMap.surfaceType || 'dirt')
-  );
-  terrainMesh.position.set(-elemSize / 2, 0, elemSize / 2);
-  terrainMesh.receiveShadow = true;
-  mapGroup.add(terrainMesh);
+  const terrainMaterial = createTerrainMaterial(activeMap.surfaceType || 'dirt');
+  const addTerrain = (geometry) => {
+    const mesh = new THREE.Mesh(geometry, terrainMaterial);
+    mesh.position.set(-elemSize / 2, 0, centerZ);
+    mesh.receiveShadow = true;
+    mapGroup.add(mesh);
+  };
+  if (activeMap.corridor) {
+    // Only the strip around the trail is drawn, in chunks the camera can skip
+    const source = terrainGeo.index.array;
+    const chunks = new Map();
+    for (let i = 0; i < source.length; i += 3) {
+      const z = posAttr.getZ(source[i]) + centerZ;
+      const side = getTrailOffset(activeMap, posAttr.getX(source[i]) - elemSize / 2, z);
+      if (Math.abs(side) > activeMap.corridor) continue;
+      const key = Math.floor(z / 40);
+      if (!chunks.has(key)) chunks.set(key, []);
+      chunks.get(key).push(source[i], source[i + 1], source[i + 2]);
+    }
+    const corner = new THREE.Vector3();
+    for (const indices of chunks.values()) {
+      const geometry = new THREE.BufferGeometry();
+      for (const name of ['position', 'normal', 'uv', 'color']) geometry.setAttribute(name, terrainGeo.getAttribute(name));
+      geometry.setIndex(indices);
+      const bounds = new THREE.Box3();
+      for (const index of indices) bounds.expandByPoint(corner.fromBufferAttribute(posAttr, index));
+      geometry.boundingBox = bounds;
+      geometry.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere());
+      addTerrain(geometry);
+    }
+  } else {
+    addTerrain(terrainGeo);
+  }
 
   // Track surface with two tire-worn ruts, following the terrain in every biome.
   if (activeMap.routeX) {
-    const routeSamples = activeMap.id === 'forest' ? 301 : 77;
+    const routeSamples = activeMap.routeSamples || 77;
     const crossOffsets = [-3.8, -2.0, -1.15, -0.72, 0.72, 1.15, 2.0, 3.8];
     const routePositions = [];
     const routeColors = [];
@@ -290,7 +455,8 @@ export function buildMap(mapId) {
     const mudColor = new THREE.Color(activeMap.trailColor);
 
     for (let row = 0; row < routeSamples; row++) {
-      const z = activeMap.id === 'forest' ? 5 + row * 0.5 : 5 + row;
+      const z = activeMap.routeSamples ? 5 + row * 0.5 : 5 + row;
+      const laneScale = activeMap.halfWidth ? Math.min(1, activeMap.halfWidth(z) / 4.2) : 1;
       const centerX = activeMap.routeX(z);
       const dx = activeMap.routeX(z - 0.25) - activeMap.routeX(z + 0.25);
       const dz = -0.5;
@@ -298,7 +464,8 @@ export function buildMap(mapId) {
       const normalX = -dz / tangentLength;
       const normalZ = dx / tangentLength;
 
-      crossOffsets.forEach((offset, edgeIndex) => {
+      crossOffsets.forEach((laneOffset, edgeIndex) => {
+        const offset = laneOffset * laneScale;
         const x = centerX + normalX * offset;
         const worldZ = z + normalZ * offset;
         routePositions.push(x, getTerrainHeight(x, worldZ) + 0.075, worldZ);
@@ -338,10 +505,49 @@ export function buildMap(mapId) {
     mapGroup.add(routeMesh);
   }
 
+  // Wet, glossy mud over the slippery parts of the trail
+  if (activeMap.mudSections) {
+    const wetMud = new THREE.MeshPhysicalMaterial({
+      color: 0x3a2717, roughness: 0.38, clearcoat: 0.7, clearcoatRoughness: 0.22,
+      transparent: true, opacity: 0.86, side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -2,
+    });
+    const lanes = [-1, -0.6, -0.2, 0.2, 0.6, 1];
+    for (const { from, to } of activeMap.mudSections) {
+      const positions = [];
+      const indices = [];
+      const rows = Math.ceil((to - from) * 2);
+      for (let row = 0; row <= rows; row++) {
+        const z = from + ((to - from) * row) / rows;
+        const slope = activeMap.routeX(z + 0.5) - activeMap.routeX(z - 0.5);
+        const stretch = Math.hypot(1, slope);
+        const taper = 0.35 + 0.65 * Math.sin((row / rows) * Math.PI) ** 0.5;
+        const width = Math.min(3.6, activeMap.halfWidth(z)) * taper * (0.92 + 0.08 * Math.sin(z * 2.1));
+        for (const lane of lanes) {
+          const x = activeMap.routeX(z) + (lane * width) / stretch;
+          const laneZ = z - (lane * width * slope) / stretch;
+          positions.push(x, getTerrainHeight(x, laneZ) + 0.1, laneZ);
+        }
+        if (row === 0) continue;
+        for (let lane = 0; lane < lanes.length - 1; lane++) {
+          const a = (row - 1) * lanes.length + lane;
+          const b = a + lanes.length;
+          indices.push(a, b, b + 1, a, b + 1, a + 1);
+        }
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setIndex(indices);
+      geometry.computeVertexNormals();
+      const mesh = new THREE.Mesh(geometry, wetMud);
+      mesh.receiveShadow = true;
+      mapGroup.add(mesh);
+    }
+  }
+
   // Muddy suspension bridges: articulated-looking planks, portal towers, sagging cables, and vertical hangers.
   const bridgeSpecs = activeMap.bridges || [];
   if (bridgeSpecs.length) {
-    const bridgeWidth = 6.4;
     const plankLength = 1.5;
     const plankThickness = 0.28;
     const cableRadius = 0.105;
@@ -375,6 +581,7 @@ export function buildMap(mapId) {
     };
 
     for (const bridge of bridgeSpecs) {
+      const bridgeWidth = bridge.width || 6.4;
       const bridgeLength = bridge.length || 18;
       const startZ = bridge.z - bridgeLength / 2;
       const endZ = bridge.z + bridgeLength / 2;
@@ -673,9 +880,12 @@ export function buildMap(mapId) {
     activeMap.stages.forEach((stage, index) => {
       const z = stage.z;
       const heading = Math.atan2(routeX(z + 0.25) - routeX(z - 0.25), 0.5);
-      const side = index % 2 === 0 ? -1 : 1;
-      const signX = routeX(z) + Math.cos(heading) * side * 5.5;
-      const signZ = z - Math.sin(heading) * side * 5.5;
+      const ledge = activeMap.ledge?.(z);
+      const onLedge = ledge?.amount > 0.3;
+      const side = onLedge ? -ledge.dropSide : index % 2 === 0 ? -1 : 1;
+      const signOffset = side * (onLedge ? activeMap.halfWidth(z) + 0.9 : 5.5);
+      const signX = routeX(z) + Math.cos(heading) * signOffset;
+      const signZ = z - Math.sin(heading) * signOffset;
       const signY = getTerrainHeight(signX, signZ);
       const signGroup = new THREE.Group();
       const postMat = new THREE.MeshStandardMaterial({ color: 0x4b3828, roughness: 0.93 });
@@ -704,14 +914,17 @@ export function buildMap(mapId) {
         new THREE.BoxGeometry(2.8, 1.05, 0.12),
         new THREE.MeshStandardMaterial({ map: signTexture, roughness: 0.86 })
       );
-      board.position.set(0, 1.9, 0);
+      board.position.set(0, 1.9, -0.2);
       board.castShadow = true;
       signGroup.add(post, board);
       signGroup.position.set(signX, signY, signZ);
       signGroup.rotation.y = heading;
+      if (onLedge) signGroup.scale.setScalar(0.6);
       mapGroup.add(signGroup);
     });
   }
+
+  buildRestArea();
 
   // RNG konsisten per map
   let seed = activeMap.id.split('').reduce((a, c) => a + c.charCodeAt(0) * 31, 777);
@@ -720,15 +933,16 @@ export function buildMap(mapId) {
     return (seed - 1) / 2147483646;
   };
 
-  if (activeMap.id === 'forest') {
+  if (activeMap.debrisZ) {
+    const { routeX, debrisScale = 1, logHeight = 0.18 } = activeMap;
     const debrisRockMat = new THREE.MeshStandardMaterial({ color: 0x746b5d, roughness: 0.96 });
     const debrisWoodMat = new THREE.MeshStandardMaterial({ color: 0x503b28, roughness: 0.97 });
-    for (const stage of activeMap.stages) {
+    for (const debrisZ of activeMap.debrisZ) {
       for (let obstacleIndex = 0; obstacleIndex < 7; obstacleIndex++) {
-        const z = stage.z - 3.6 + obstacleIndex * 1.15;
+        const z = debrisZ - 3.6 + obstacleIndex * 1.15;
         const side = (rand() - 0.5) * 5.2;
-        const heading = Math.atan2(forestTrailX(z + 0.2) - forestTrailX(z - 0.2), 0.4);
-        const x = forestTrailX(z) + Math.cos(heading) * side;
+        const heading = Math.atan2(routeX(z + 0.2) - routeX(z - 0.2), 0.4);
+        const x = routeX(z) + Math.cos(heading) * side;
         const worldZ = z - Math.sin(heading) * side;
         const groundY = getTerrainHeight(x, worldZ);
 
@@ -740,19 +954,18 @@ export function buildMap(mapId) {
           );
           log.rotation.x = Math.PI / 2;
           log.rotation.y = heading;
-          log.position.set(x, groundY + 0.18, worldZ);
+          log.position.set(x, groundY + logHeight, worldZ);
           log.castShadow = true;
           log.receiveShadow = true;
           mapGroup.add(log);
 
           const logBody = new CANNON.Body({ mass: 0, material: groundMat });
           logBody.addShape(new CANNON.Box(new CANNON.Vec3(0.2, 0.2, length / 2)));
-          logBody.position.set(x, groundY + 0.18, worldZ);
+          logBody.position.set(x, groundY + logHeight, worldZ);
           logBody.quaternion.setFromEuler(0, heading, 0);
-          world.addBody(logBody);
-          mapPhysicsBodies.push(logBody);
+          addSceneryBody(logBody);
         } else {
-          const radius = (0.28 + rand() * 0.22) * 0.45;
+          const radius = (0.28 + rand() * 0.22) * 0.45 * debrisScale;
           const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(radius, 0), debrisRockMat);
           rock.rotation.set(rand() * 0.5, rand() * Math.PI, rand() * 0.35);
           rock.scale.set(1.2, 0.78, 1.05);
@@ -765,8 +978,7 @@ export function buildMap(mapId) {
           const rockBody = new CANNON.Body({ mass: 0, material: groundMat });
           rockBody.addShape(new CANNON.Sphere(radius * 0.75));
           rockBody.position.set(x, groundY + visualHalfHeight * 0.2, worldZ);
-          world.addBody(rockBody);
-          mapPhysicsBodies.push(rockBody);
+          addSceneryBody(rockBody);
         }
       }
     }
@@ -832,6 +1044,10 @@ export function buildMap(mapId) {
   const pineCrowns = [[], [], []];
   const broadCrowns = [];
   const treeDummy = new THREE.Object3D();
+  const xBesideTrail = (offset, z) =>
+    activeMap.routeX(z) + offset * Math.hypot(1, activeMap.routeX(z + 0.5) - activeMap.routeX(z - 0.5));
+  const nearRestArea = (x, z) =>
+    Math.hypot(x - activeMap.routeX(activeMap.restArea.z), z - activeMap.restArea.z) < 13;
   const addTreeInstance = (target, tree, yOffset, scaleFactor, colorHex) => {
     treeDummy.position.set(tree.x, tree.y + yOffset * tree.scale, tree.z);
     treeDummy.rotation.set(0, tree.yaw, 0);
@@ -843,22 +1059,35 @@ export function buildMap(mapId) {
   for (let i = 0; i < activeMap.treeCount; i++) {
     const courseLength = activeMap.id === 'forest' ? 150 : activeMap.id === 'rocky' ? 82 : 78;
     const spread = activeMap.id === 'forest' ? 100 : activeMap.id === 'rocky' ? 76 : 88;
-    const tx = (rand() - 0.5) * spread;
-    const tz = 5 + rand() * courseLength;
+    let tx;
+    let tz;
+    let trailGap = 0;
+    if (activeMap.corridor) {
+      tz = rand() * (activeMap.zMax + 12) - 14;
+      const side = rand() < 0.5 ? -1 : 1;
+      const { amount, dropSide } = activeMap.ledge(tz);
+      const clearance = amount > 0 ? (dropSide === 0 || side === dropSide ? 5 : 3.2) : 1.6;
+      // Squared so the forest is thickest right beside the trail
+      trailGap = clearance + rand() ** 2 * 26;
+      tx = xBesideTrail(side * (activeMap.halfWidth(tz) + trailGap), tz);
+    } else {
+      tx = (rand() - 0.5) * spread;
+      tz = 5 + rand() * courseLength;
+    }
     const nearCamp = Math.hypot(tx - state.baseCamp.x, tz - state.baseCamp.z) < 12;
-    const onTrail = activeMap.routeX && Math.abs(tx - activeMap.routeX(tz)) < (activeMap.id === 'forest' ? 8 : 5.2);
-    const onCenter = !activeMap.routeX && Math.abs(tx) < 6 && tz < 6 && tz > -72;
+    const onTrail = !activeMap.corridor && Math.abs(tx - activeMap.routeX(tz)) < (activeMap.id === 'forest' ? 8 : 5.2);
     const atBridge = bridgeSpecs.some(
       (bridge) => Math.abs(tz - bridge.z) < bridge.length / 2 + 2 && Math.abs(tx - activeMap.routeX(tz)) < 13
     );
-    if (nearCamp || onTrail || onCenter || atBridge) continue;
+    if (nearCamp || onTrail || atBridge) continue;
 
     const scale = 0.85 + rand() * 0.6;
     const ty = getTerrainHeight(tx, tz);
     const tree = { x: tx, y: ty, z: tz, scale, yaw: rand() * Math.PI * 2 };
+    if (nearRestArea(tx, tz)) continue;
     const trunkTint = i % 3 === 0 ? 0x60462e : i % 3 === 1 ? 0x4e3827 : 0x705238;
     addTreeInstance(treeTrunks, tree, 2.1, 1, trunkTint);
-    if (activeMap.id === 'forest') {
+    if (activeMap.technical) {
       const tierCount = i % 3 === 0 ? 2 : 3;
       for (let tier = 0; tier < tierCount; tier++) {
         const tierScale = 1 - tier * 0.2;
@@ -871,33 +1100,65 @@ export function buildMap(mapId) {
     }
     trees.push(new THREE.Vector3(tx, ty + 1.5, tz));
 
+    // Trees the car can't reach need no collision
+    if (trailGap > 14) continue;
     const tBody = new CANNON.Body({ mass: 0 });
     tBody.addShape(new CANNON.Cylinder(0.32 * scale, 0.4 * scale, 4.2 * scale, 7));
     tBody.position.set(tx, ty + 2.1 * scale, tz);
-    world.addBody(tBody);
-    mapPhysicsBodies.push(tBody);
+    addSceneryBody(tBody);
   }
 
-  const addInstances = (geometry, material, instances) => {
-    if (!instances.length) return;
-    const mesh = new THREE.InstancedMesh(geometry, material, instances.length);
-    instances.forEach((instance, index) => {
-      mesh.setMatrixAt(index, instance.matrix);
-      mesh.setColorAt(index, instance.color);
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.computeBoundingSphere();
-    mapGroup.add(mesh);
+  // Split along the trail so chunks outside the view are skipped
+  const addInstances = (geometry, material, instances, castShadow = true) => {
+    const chunks = new Map();
+    for (const instance of instances) {
+      const key = Math.floor(instance.matrix.elements[14] / 30);
+      if (!chunks.has(key)) chunks.set(key, []);
+      chunks.get(key).push(instance);
+    }
+    for (const chunk of chunks.values()) {
+      const mesh = new THREE.InstancedMesh(geometry, material, chunk.length);
+      chunk.forEach((instance, index) => {
+        mesh.setMatrixAt(index, instance.matrix);
+        mesh.setColorAt(index, instance.color);
+      });
+      mesh.castShadow = castShadow;
+      mesh.receiveShadow = castShadow;
+      mesh.computeBoundingSphere();
+      mapGroup.add(mesh);
+    }
   };
 
   addInstances(treeTrunkGeometry, treeTrunkMaterial, treeTrunks);
-  if (activeMap.id === 'forest') {
+  if (activeMap.technical) {
     pineCrowns.forEach((instances) => addInstances(pineTierGeometry, treeLeafMaterial, instances));
   } else {
     addInstances(broadCrownGeometry, treeLeafMaterial, broadCrowns);
+  }
+
+  if (activeMap.ledge) {
+    const stakes = [];
+    for (let z = 5; z < activeMap.finishZ; z += 2.5) {
+      const { amount, dropSide } = activeMap.ledge(z);
+      if (amount < 0.4) continue;
+      const slope = activeMap.routeX(z + 0.5) - activeMap.routeX(z - 0.5);
+      const stretch = Math.hypot(1, slope);
+      for (const side of dropSide === 0 ? [-1, 1] : [dropSide]) {
+        const offset = side * (activeMap.halfWidth(z) + 0.15);
+        const x = activeMap.routeX(z) + offset / stretch;
+        const stakeZ = z - (offset * slope) / stretch;
+        treeDummy.position.set(x, getTerrainHeight(x, stakeZ) + 0.35, stakeZ);
+        treeDummy.rotation.set(0, 0, 0);
+        treeDummy.scale.set(1, 1, 1);
+        treeDummy.updateMatrix();
+        stakes.push({ matrix: treeDummy.matrix.clone(), color: new THREE.Color(Math.round(z / 2.5) % 2 ? 0xffffff : 0xff4a2e) });
+      }
+    }
+    addInstances(
+      new THREE.BoxGeometry(0.1, 0.9, 0.1),
+      new THREE.MeshStandardMaterial({ roughness: 0.5, emissive: 0x552211 }),
+      stakes
+    );
   }
 
   const grassInstances = [];
@@ -905,12 +1166,14 @@ export function buildMap(mapId) {
   const grassSpread = activeMap.id === 'forest' ? 96 : activeMap.id === 'rocky' ? 74 : 84;
   const grassCourseLength = activeMap.id === 'forest' ? 150 : activeMap.id === 'rocky' ? 82 : 78;
   const bladesPerClump = 5;
-  const grassBladeCount = (activeMap.grassCount || 0) * bladesPerClump;
   for (let i = 0; i < (activeMap.grassCount || 0); i++) {
-    const gx = (rand() - 0.5) * grassSpread;
-    const gz = 5 + rand() * grassCourseLength;
-    const trailDistance = activeMap.routeX ? Math.abs(gx - activeMap.routeX(gz)) : 100;
-    if (trailDistance < 3.7) continue;
+    let gx = (rand() - 0.5) * grassSpread;
+    let gz = 5 + rand() * grassCourseLength;
+    if (activeMap.corridor) {
+      const side = gx < 0 ? -1 : 1;
+      gz = ((gz - 5) / grassCourseLength) * (activeMap.zMax + 8) - 12;
+      gx = xBesideTrail(side * (activeMap.halfWidth(gz) + 0.4 + (Math.abs(gx) / grassSpread) * 32), gz);
+    } else if (Math.abs(gx - activeMap.routeX(gz)) < 3.7) continue;
     if (activeMap.waterZones?.some((zone) => Math.hypot(gx - zone.x, gz - zone.z) < zone.r * 0.88)) continue;
     if (activeMap.mudZones.some((zone) => Math.hypot(gx - zone.x, gz - zone.z) < zone.r * 0.82)) continue;
 
@@ -926,30 +1189,21 @@ export function buildMap(mapId) {
       grassInstances.push({ matrix: treeDummy.matrix.clone(), color: tint.clone() });
     }
   }
-  if (grassInstances.length) {
-    const grassMesh = new THREE.InstancedMesh(grassBladeGeometry, grassBladeMaterial, grassBladeCount);
-    grassInstances.forEach((instance, index) => {
-      grassMesh.setMatrixAt(index, instance.matrix);
-      grassMesh.setColorAt(index, instance.color);
-    });
-    grassMesh.count = grassInstances.length;
-    grassMesh.instanceMatrix.needsUpdate = true;
-    if (grassMesh.instanceColor) grassMesh.instanceColor.needsUpdate = true;
-    grassMesh.castShadow = false;
-    grassMesh.receiveShadow = false;
-    grassMesh.computeBoundingSphere();
-    mapGroup.add(grassMesh);
-  }
+  addInstances(grassBladeGeometry, grassBladeMaterial, grassInstances, false);
 
   // 6. Batu (Rock Crawling)
   const rockMat = new THREE.MeshStandardMaterial({ color: 0x646b75, roughness: 0.92 });
   const rockMatDark = new THREE.MeshStandardMaterial({ color: 0x4b5159, roughness: 0.95 });
 
   for (let i = 0; i < activeMap.rockCount; i++) {
-    const rx = activeMap.id === 'rocky' ? (rand() - 0.5) * 45 : (rand() - 0.5) * 115;
-    const rz = activeMap.id === 'forest' ? 4 + rand() * 153 : 5 + rand() * (activeMap.id === 'rocky' ? 82 : 78);
+    let rx = activeMap.id === 'rocky' ? (rand() - 0.5) * 45 : (rand() - 0.5) * 115;
+    let rz = activeMap.id === 'forest' ? 4 + rand() * 153 : 5 + rand() * (activeMap.id === 'rocky' ? 82 : 78);
+    if (activeMap.corridor) {
+      rz = ((rz - 5) / 78) * activeMap.finishZ + 8;
+      rx = xBesideTrail(Math.sign(rx) * (activeMap.halfWidth(rz) + 1.2 + Math.abs(rx) / 4), rz);
+    }
     if (Math.hypot(rx - state.baseCamp.x, rz - state.baseCamp.z) < 11) continue;
-    if (activeMap.id === 'forest' && Math.abs(rx - forestTrailX(rz)) < 5.5) continue;
+    if (activeMap.id === 'forest' && Math.abs(rx - activeMap.routeX(rz)) < 5.5) continue;
 
 const rr = (activeMap.id === 'rocky' ? 0.42 : 0.32) + rand() * 0.38;
     const ry = getTerrainHeight(rx, rz);
@@ -968,8 +1222,7 @@ const rr = (activeMap.id === 'rocky' ? 0.42 : 0.32) + rand() * 0.38;
     const rBody = new CANNON.Body({ mass: 0 });
     rBody.addShape(new CANNON.Sphere(rr * 0.7));
     rBody.position.set(rx, ry + rr * 0.08, rz);
-    world.addBody(rBody);
-    mapPhysicsBodies.push(rBody);
+    addSceneryBody(rBody);
   }
 
   // Posisikan ulang mobil di atas Base Camp map baru

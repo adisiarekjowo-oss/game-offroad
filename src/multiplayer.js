@@ -13,18 +13,18 @@ import {
   loadCarTemplate,
 } from './vehicle.js';
 import { applyWeatherPreset } from './effects.js';
-import { showToast, updateHUD } from './hud.js';
+import { renderResults, showToast, updateHUD } from './hud.js';
+import { isCleanRun, rankPlayers } from './score.js';
 
 export const otherPlayers = new Map();
 const REMOTE_RENDER_DELAY = 150;
 const REMOTE_SNAP_DISTANCE = 12;
 let serverClockOffset = Infinity;
 
-export function connectMultiplayer(url, name, { startGame, returnToMenu }) {
+export function connectMultiplayer(url, name, { weather, startGame, returnToMenu }) {
   const statusEl = document.getElementById('mp-status');
   if (statusEl) statusEl.textContent = 'Menghubungkan ke server...';
   const requestedRoom = document.getElementById('room-code')?.value.trim().toUpperCase() || '';
-  const selectedWeather = document.getElementById('room-weather')?.value || 'clear-day';
   const socket = io(url, { reconnectionAttempts: 3, timeout: 4000 });
   // randomUUID is missing on plain http over LAN
   const clientId = Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(36)).join('');
@@ -76,6 +76,7 @@ export function connectMultiplayer(url, name, { startGame, returnToMenu }) {
     state.roomPlayers = room.players || {};
     syncRemotePlayers(state.roomPlayers);
     updateLeaderboard(state.roomPlayers);
+    renderResults();
     updateHUD();
   };
 
@@ -89,7 +90,7 @@ export function connectMultiplayer(url, name, { startGame, returnToMenu }) {
         name,
         car: state.selectedCar,
         mapId: state.selectedMap,
-        weather: selectedWeather,
+        weather,
       },
       (result) => {
         if (joinedRoom) {
@@ -221,18 +222,10 @@ function syncRemotePlayers(players) {
 export function updateLeaderboard(players = state.roomPlayers) {
   const leaderboard = document.getElementById('leaderboard');
   if (!leaderboard || state.mode !== 'mp') return;
-  const ranked = Object.entries(players)
-    .map(([id, player]) => ({ id, ...player }))
-    .sort((a, b) =>
-      (b.score || 0) - (a.score || 0) ||
-      (a.resets || 0) - (b.resets || 0) ||
-      (a.damageEvents || 0) - (b.damageEvents || 0) ||
-      Number(b.finished) - Number(a.finished) ||
-      (a.finishTime || Infinity) - (b.finishTime || Infinity)
-    );
+  const ranked = rankPlayers(players);
   leaderboard.replaceChildren(
     ...ranked.map((player, index) => {
-      const clean = player.resets === 0 && player.damageEvents === 0;
+      const clean = isCleanRun(player);
       const status = player.finished ? 'FINISH' : `ST${player.stage || 1}/${activeMap.stageCount}`;
       const row = document.createElement('div');
       // textContent keeps player names from being read as HTML

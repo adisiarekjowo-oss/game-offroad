@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { state } from './state.js';
+import { getWeatherLabel, state } from './state.js';
+import { playThunder } from './audio.js';
 import { hemiLight, scene, sun } from './scene.js';
 import { chassisBody } from './physics.js';
 import { activeMap, getTerrainHeight, waterRipples } from './mapBuilder.js';
@@ -163,11 +164,19 @@ export function updateWaterRipples(dt) {
   }
 }
 
-export const WEATHER_PRESETS = [
-  'clear-day', 'clear-evening', 'clear-night',
-  'rain-day', 'rain-evening', 'rain-night',
-  'snow-day', 'snow-evening', 'snow-night',
-];
+export const WEATHER_PRESETS = ['clear', 'hot', 'rain', 'storm', 'snow'].flatMap((kind) =>
+  ['day', 'evening', 'night'].map((time) => `${kind}-${time}`)
+);
+const WEATHER_GRIP = { rain: 0.88, storm: 0.8, snow: 0.72 };
+const FLASH_STRENGTH = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0.2 : 1;
+const calmSky = new THREE.Color();
+const flashColor = new THREE.Color(0xdfe8ff);
+let calmLight = 0;
+let lightningFlash = 0;
+let nextLightning = 5;
+
+export const getWeatherKind = () => state.weather.split('-')[0];
+export const getWeatherGrip = () => WEATHER_GRIP[getWeatherKind()] ?? 1;
 
 export function applyWeatherPreset(weather, notify = false) {
   const preset = WEATHER_PRESETS.includes(weather) ? weather : 'clear-day';
@@ -182,36 +191,47 @@ export function applyWeatherPreset(weather, notify = false) {
     weatherEffect = null;
     weatherEffectPositions = null;
   }
+  const rainy = kind === 'rain' || kind === 'storm';
   weatherEffectKind = kind;
 
   const baseSky = new THREE.Color(
     time === 'night' ? 0x101827 : time === 'evening' ? 0xe4a36f : activeMap.skyColor
   );
-  if (kind === 'rain') baseSky.multiplyScalar(time === 'night' ? 0.62 : 0.72);
+  if (rainy) baseSky.multiplyScalar((time === 'night' ? 0.62 : 0.72) * (kind === 'storm' ? 0.75 : 1));
+  if (kind === 'hot' && time !== 'night') baseSky.lerp(new THREE.Color(0xffd9a0), 0.45);
   if (kind === 'snow') baseSky.lerp(new THREE.Color(0xd0dce2), 0.2);
   scene.background.copy(baseSky);
   scene.fog.color.copy(baseSky);
-  scene.fog.density = activeMap.fogDensity * (kind === 'rain' ? 1.35 : kind === 'snow' ? 1.2 : 1);
-  hemiLight.intensity = time === 'night' ? 0.24 : activeMap.hemiIntensity * (kind === 'rain' ? 0.76 : 1);
-  sun.intensity = time === 'night' ? 0.18 : activeMap.sunIntensity * (time === 'evening' ? 0.82 : kind === 'rain' ? 0.72 : 1);
+  scene.fog.density = activeMap.fogDensity * (rainy ? 1.35 : kind === 'snow' ? 1.2 : 1);
+  hemiLight.intensity = time === 'night' ? 0.5 : activeMap.hemiIntensity * (rainy ? 0.76 : 1);
+  sun.intensity = time === 'night' ? 0.35 : activeMap.sunIntensity * (time === 'evening' ? 0.82 : 1) * (rainy ? 0.72 : kind === 'hot' ? 1.3 : 1);
   sun.color.setHex(time === 'evening' ? 0xffc18c : 0xfff1d6);
 
-  if (kind === 'rain' || kind === 'snow') {
-    const particleCount = kind === 'rain' ? 460 : 300;
-    const vertexCount = kind === 'rain' ? particleCount * 2 : particleCount;
+  calmSky.copy(baseSky);
+  calmLight = hemiLight.intensity;
+  lightningFlash = 0;
+
+  if (rainy || kind === 'snow') {
+    const particleCount = kind === 'storm' ? 760 : rainy ? 460 : 300;
+    const vertexCount = rainy ? particleCount * 2 : particleCount;
     const positions = new Float32Array(vertexCount * 3);
     for (let i = 0; i < vertexCount; i++) {
       positions[i * 3] = (Math.random() - 0.5) * 55;
       positions[i * 3 + 1] = Math.random() * 38 - 8;
       positions[i * 3 + 2] = (Math.random() - 0.5) * 55;
-      if (kind === 'rain' && i % 2 === 1) positions[i * 3 + 1] -= 1.7;
+      // Odd vertices are the lower end of the streak before them
+      if (rainy && i % 2 === 1) {
+        positions[i * 3] = positions[i * 3 - 3] + 0.18;
+        positions[i * 3 + 1] = positions[i * 3 - 2] - 1.7;
+        positions[i * 3 + 2] = positions[i * 3 - 1];
+      }
     }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const material = kind === 'rain'
+    const material = rainy
       ? new THREE.LineBasicMaterial({ color: 0xc4d8e6, transparent: true, opacity: 0.48 })
       : new THREE.PointsMaterial({ color: 0xf1f5f2, size: 0.16, transparent: true, opacity: 0.82 });
-    weatherEffect = kind === 'rain'
+    weatherEffect = rainy
       ? new THREE.LineSegments(geometry, material)
       : new THREE.Points(geometry, material);
     weatherEffect.frustumCulled = false;
@@ -219,14 +239,30 @@ export function applyWeatherPreset(weather, notify = false) {
     scene.add(weatherEffect);
   }
 
-  if (notify) showToast(`Cuaca server: ${preset.replace('-', ' · ')}`);
+  if (notify) showToast(`Cuaca: ${getWeatherLabel()}`);
   updateHUD();
+}
+
+function updateLightning(dt) {
+  nextLightning -= dt;
+  if (nextLightning <= 0) {
+    nextLightning = 5 + Math.random() * 9;
+    lightningFlash = 1;
+    playThunder(0.4 + Math.random() * 1.6);
+  }
+  if (lightningFlash === 0) return;
+  lightningFlash = lightningFlash < 0.01 ? 0 : lightningFlash * Math.exp(-dt * 5);
+  const glow = lightningFlash * FLASH_STRENGTH;
+  hemiLight.intensity = calmLight + glow * 1.8;
+  scene.background.copy(calmSky).lerp(flashColor, glow * 0.6);
+  scene.fog.color.copy(scene.background);
 }
 
 export function updateWeatherEffects(dt) {
   if (!weatherEffect || !weatherEffectPositions) return;
   const positions = weatherEffectPositions;
-  const rain = weatherEffectKind === 'rain';
+  const rain = weatherEffectKind !== 'snow';
+  if (weatherEffectKind === 'storm') updateLightning(dt);
   weatherEffect.position.set(chassisBody.position.x, chassisBody.position.y - 5, chassisBody.position.z);
   if (rain) {
     for (let i = 0; i < positions.length; i += 6) {

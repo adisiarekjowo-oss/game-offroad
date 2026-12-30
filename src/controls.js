@@ -1,19 +1,21 @@
 import * as THREE from 'three';
-import { AVAILABLE_CARS, GEAR_SPECS, keys, state } from './state.js';
+import { AVAILABLE_CARS, GEAR_SPECS, getWeatherLabel, keys, state } from './state.js';
 import { AVAILABLE_MAPS } from './maps.js';
 import { initEngineAudio, playGearShiftSound, updateEngineAudio } from './audio.js';
-import { camera, controls, renderer, scene } from './scene.js';
+import { camera, cockpitView, controls, renderer, scene, setCockpitView } from './scene.js';
 import { chassisBody, world } from './physics.js';
 import { activeMap, buildMap, getTerrainHeight, trees } from './mapBuilder.js';
 import {
+  chassisMesh,
   createPlayerNameTag,
   headLightLeft,
   headLightRight,
   loadCarModel,
+  modelHolder,
   winchLine,
 } from './vehicle.js';
 import { WEATHER_PRESETS, applyWeatherPreset } from './effects.js';
-import { createAnalogGaugesUI, showToast, updateHUD } from './hud.js';
+import { createAnalogGaugesUI, hideResults, showToast, updateHUD } from './hud.js';
 import { connectMultiplayer, otherPlayers } from './multiplayer.js';
 
 export function injectModMenuInStartScreen() {
@@ -57,6 +59,7 @@ export function injectModMenuInStartScreen() {
   });
   document.getElementById('menu-map-select').addEventListener('change', (e) => {
     buildMap(e.target.value);
+    applyWeatherPreset(state.weather);
   });
 }
 
@@ -225,7 +228,7 @@ function toggleWinch() {
   }
 }
 
-export function resetToPreviousStage() {
+export function resetToPreviousStage(reason = 'Reset') {
   const checkpointStage = activeMap.stages[state.checkpointStageIndex] ?? null;
   const spawnZ = checkpointStage ? checkpointStage.z - 3 : 4;
   const spawnX = activeMap.routeX(spawnZ);
@@ -240,18 +243,57 @@ export function resetToPreviousStage() {
   state.gear = 'N';
   state.throttle = 0;
   state.rpm = state.engineOn ? 0.16 : 0;
-  state.resetCount += 1;
+  if (!state.finished) state.resetCount += 1;
   state.parked = true;
+  // Enough to reach the rest area or finish after a breakdown
+  state.fuel = Math.max(state.fuel, 40);
+  if (state.engineHealth <= 0) state.engineHealth = 60;
+  state.engineTemp = Math.min(state.engineTemp, 95);
   state.winchActive = false;
   state.winchAnchor = null;
   winchLine.visible = false;
-  state.terrainRecoveryCooldown = 0;
+  state.terrainRecoveryCooldown = 2;
   showToast(
     checkpointStage
-      ? `Reset: kembali ke checkpoint sebelum Stage ${checkpointStage.id}.`
-      : 'Reset: kembali ke titik start.'
+      ? `${reason}: kembali ke checkpoint Stage ${checkpointStage.id}.`
+      : `${reason}: kembali ke titik start.`
   );
   updateHUD();
+}
+
+function toggleCamera() {
+  setCockpitView(!cockpitView, chassisMesh);
+  // Tinted glass makes the driver view too dark
+  modelHolder.traverse((part) => {
+    if (part.isMesh && part.material.transparent) part.visible = !cockpitView;
+  });
+  document.getElementById('btn-camera')?.classList.toggle('active', cockpitView);
+  showToast(cockpitView ? 'Kamera: kursi pengemudi (geser mouse untuk melihat sekitar)' : 'Kamera: belakang mobil');
+}
+
+function resetRun() {
+  Object.assign(state, {
+    fuel: 100,
+    engineHealth: 100,
+    engineTemp: 82,
+    engineDamageActive: false,
+    checkpointStageIndex: -1,
+    resetCount: 0,
+    damageEvents: 0,
+    finished: false,
+    finishedAt: 0,
+    result: null,
+    parked: false,
+    winchActive: false,
+    winchAnchor: null,
+  });
+  winchLine.visible = false;
+}
+
+function getMenuWeather() {
+  const kind = document.getElementById('room-weather')?.value || 'clear';
+  const time = document.getElementById('room-time')?.value || 'day';
+  return `${kind}-${time}`;
 }
 
 function returnToMenu() {
@@ -278,11 +320,10 @@ function returnToMenu() {
   state.mode = 'solo';
   state.roomCode = '';
   state.isHost = false;
-  state.resetCount = 0;
-  state.damageEvents = 0;
-  state.checkpointStageIndex = -1;
-  state.finished = false;
   state.roomPlayers = {};
+  resetRun();
+  hideResults();
+  if (cockpitView) toggleCamera();
   chassisBody.position.set(0, getTerrainHeight(0, 4) + 0.78, 4);
   chassisBody.quaternion.set(0, 0, 0, 1);
   chassisBody.velocity.set(0, 0, 0);
@@ -297,7 +338,9 @@ function returnToMenu() {
 }
 
 function startGame(badge) {
+  resetRun();
   state.started = true;
+  if (state.mode === 'solo') state.raceStartedAt = Date.now();
   document.getElementById('menu-overlay')?.classList.add('hidden');
   document.getElementById('hud')?.classList.remove('hidden');
   camera.position.set(chassisBody.position.x, chassisBody.position.y + 5.2, chassisBody.position.z - 10);
@@ -308,7 +351,7 @@ function startGame(badge) {
   const roomStatus = document.getElementById('room-status');
   if (roomStatus) {
     roomStatus.textContent = state.mode === 'mp'
-      ? `SERVER ${state.roomCode} · ${state.isHost ? 'HOST' : 'PEMAIN'} · ${state.weather.toUpperCase()}`
+      ? `SERVER ${state.roomCode} · ${state.isHost ? 'HOST' : 'PEMAIN'} · ${getWeatherLabel()}`
       : 'SOLO';
   }
   if (state.mode === 'mp') {
@@ -320,6 +363,7 @@ function startGame(badge) {
       showToast(`Berkumpul di Stage 1. Start dalam ${Math.ceil((state.raceStartedAt - Date.now()) / 1000)} detik.`, 6000);
     }
   }
+  if (state.mode === 'solo' && state.isNight) showToast('Malam hari — tekan H untuk menyalakan lampu!', 4000);
   createExtraControlsUI();
   createAnalogGaugesUI();
   updateHUD();
@@ -342,6 +386,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Digit3') setGear('3');
   if (e.code === 'Digit4') setGear('4');
   if (e.code === 'KeyV') setGear('R');
+  if (e.code === 'KeyP') toggleCamera();
 
   if (e.code === 'KeyC') {
     resetToPreviousStage();
@@ -359,7 +404,7 @@ window.addEventListener('keydown', (e) => {
       state.engineDamageActive = false;
       showToast('Base Camp: Bensin & mesin terisi penuh!');
     } else {
-      showToast('Masuk ke lingkaran hijau Base Camp untuk servis/isi bensin.');
+      showToast('Servis ada di Base Camp (lingkaran hijau) atau Rest Area di tengah jalur.');
     }
   }
 });
@@ -379,28 +424,28 @@ document.getElementById('btn-solo')?.addEventListener('click', () => {
   state.mode = 'solo';
   state.roomCode = '';
   state.isHost = false;
-  state.checkpointStageIndex = -1;
-  state.resetCount = 0;
-  state.damageEvents = 0;
-  state.finished = false;
-  applyWeatherPreset(document.getElementById('room-weather')?.value);
+  applyWeatherPreset(getMenuWeather());
   startGame('SOLO');
 });
 document.getElementById('btn-mp')?.addEventListener('click', () => {
   state.playerName = document.getElementById('player-name')?.value || 'Driver4x4';
   const url = document.getElementById('server-url')?.value.trim() || 'http://localhost:3001';
-  connectMultiplayer(url, state.playerName, { startGame, returnToMenu });
+  connectMultiplayer(url, state.playerName, { weather: getMenuWeather(), startGame, returnToMenu });
 });
 document.getElementById('room-code')?.addEventListener('input', (event) => {
-  const weatherSelect = document.getElementById('room-weather');
-  if (weatherSelect) weatherSelect.disabled = Boolean(event.target.value.trim());
+  for (const id of ['room-weather', 'room-time']) {
+    document.getElementById(id).disabled = Boolean(event.target.value.trim());
+  }
 });
 
 document.getElementById('btn-drive')?.addEventListener('click', cycleDriveMode);
 document.getElementById('btn-diff')?.addEventListener('click', toggleDiffLock);
 document.getElementById('btn-winch')?.addEventListener('click', toggleWinch);
-document.getElementById('btn-reset-stage')?.addEventListener('click', resetToPreviousStage);
+document.getElementById('btn-reset-stage')?.addEventListener('click', () => resetToPreviousStage());
+document.getElementById('btn-camera')?.addEventListener('click', toggleCamera);
 document.getElementById('btn-menu')?.addEventListener('click', returnToMenu);
+document.getElementById('btn-result-menu')?.addEventListener('click', returnToMenu);
+document.getElementById('btn-result-close')?.addEventListener('click', hideResults);
 document.getElementById('btn-air-down')?.addEventListener('click', () => adjustTirePressure(-2));
 document.getElementById('btn-air-up')?.addEventListener('click', () => adjustTirePressure(2));
 document.querySelectorAll('.fix-btn').forEach((button) => {

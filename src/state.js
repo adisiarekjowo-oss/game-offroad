@@ -1,16 +1,16 @@
 import { AVAILABLE_MAPS } from './maps.js';
 
 export const AVAILABLE_CARS = [
-  { id: 'desert-prerunner', label: 'Desert Prerunner', file: 'Desert Prerunner.glb', rotY: 0 },
-  { id: 'expedition-v2', label: 'Expedition v2', file: 'Expedition v2.glb', rotY: 0 },
-  { id: 'expedition', label: 'Expedition', file: 'Expedition.glb', rotY: 0 },
-  { id: 'overland-pickup', label: 'Overland Pickup', file: 'Overland Pickup.glb', rotY: 0 },
-  { id: 'overland-suv', label: 'Overland SUV', file: 'Overland Suv.glb', rotY: 0 },
-  { id: 'ranger', label: 'Ranger', file: 'Ranger.glb', rotY: 0 },
-  { id: 'rock-crawler', label: 'Rock Crawler', file: 'Rock Crawler.glb', rotY: 0 },
-  { id: 'safari', label: 'Safari', file: 'Safari.glb', rotY: 0 },
-  { id: 'soff-top', label: 'Soff Top', file: 'Soff Top.glb', rotY: 0 },
-  { id: 'winch-truck', label: 'Winch Truck', file: 'Winch Truck.glb', rotY: 0 },
+  { id: 'desert-prerunner', label: 'Desert Prerunner', file: 'Desert Prerunner.glb', rotY: 0, eye: [0.36, 0.76, 0.12] },
+  { id: 'expedition-v2', label: 'Expedition v2', file: 'Expedition v2.glb', rotY: 0, eye: [0.36, 0.92, 0] },
+  { id: 'expedition', label: 'Expedition', file: 'Expedition.glb', rotY: 0, eye: [0.36, 0.76, 0.12] },
+  { id: 'overland-pickup', label: 'Overland Pickup', file: 'Overland Pickup.glb', rotY: 0, eye: [0.36, 0.76, 0.12] },
+  { id: 'overland-suv', label: 'Overland SUV', file: 'Overland Suv.glb', rotY: 0, eye: [0.36, 0.92, 0] },
+  { id: 'ranger', label: 'Ranger', file: 'Ranger.glb', rotY: 0, eye: [0.36, 0.92, 0] },
+  { id: 'rock-crawler', label: 'Rock Crawler', file: 'Rock Crawler.glb', rotY: 0, eye: [0.36, 0.92, 0] },
+  { id: 'safari', label: 'Safari', file: 'Safari.glb', rotY: 0, eye: [0.36, 0.92, 0] },
+  { id: 'soff-top', label: 'Soff Top', file: 'Soff Top.glb', rotY: 0, eye: [0.36, 0.92, 0] },
+  { id: 'winch-truck', label: 'Winch Truck', file: 'Winch Truck.glb', rotY: 0, eye: [0.36, 0.76, 0.12] },
 ];
 
 export const state = {
@@ -35,6 +35,8 @@ export const state = {
   checkpointStageIndex: -1,
   resetCount: 0,
   parked: false,
+  finishedAt: 0,
+  result: null,
   damageEvents: 0,
   engineDamageActive: false,
   finished: false,
@@ -45,7 +47,6 @@ export const state = {
   score: 0,
   winchActive: false,
   winchAnchor: null,
-  mudZones: [],
   baseCamp: { x: 0, z: 6, r: 7 },
   roomPlayers: {},
   playerNameTag: null,
@@ -63,5 +64,13 @@ export const GEAR_SPECS = {
   3: { dir: 1, ratio: 1.35, maxSpeed: 13.8, label: '3' },
   4: { dir: 1, ratio: 0.88, maxSpeed: 21.0, label: '4' },
 };
+
+const WEATHER_LABELS = { clear: 'Cerah', hot: 'Panas', rain: 'Hujan', storm: 'Hujan petir', snow: 'Salju' };
+const TIME_LABELS = { day: 'Siang', evening: 'Sore', night: 'Malam' };
+
+export function getWeatherLabel() {
+  const [kind, time] = state.weather.split('-');
+  return `${WEATHER_LABELS[kind]} · ${TIME_LABELS[time]}`;
+}
 
 export const keys = {};

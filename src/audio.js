@@ -80,6 +80,32 @@ export function updateEngineAudio(active, rpm, throttle = 0, speed = 0, inMud = 
   intakeGain.gain.setTargetAtTime((0.002 + throttle * 0.014 + rpm * 0.004) * (inMud ? 1.2 : 1), now, 0.12);
 }
 
+export function playThunder(delay) {
+  if (!audioCtx) return;
+  const start = audioCtx.currentTime + delay;
+  const source = audioCtx.createBufferSource();
+  const filter = audioCtx.createBiquadFilter();
+  const gain = audioCtx.createGain();
+  source.buffer = intakeNoise.buffer;
+  source.loop = true;
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(420, start);
+  filter.frequency.exponentialRampToValueAtTime(70, start + 2.4);
+  gain.gain.setValueAtTime(0.0001, start);
+  gain.gain.exponentialRampToValueAtTime(0.35, start + 0.06);
+  gain.gain.exponentialRampToValueAtTime(0.0001, start + 2.6);
+  source.connect(filter);
+  filter.connect(gain);
+  gain.connect(audioCtx.destination);
+  source.start(start);
+  source.stop(start + 2.7);
+  source.onended = () => {
+    source.disconnect();
+    filter.disconnect();
+    gain.disconnect();
+  };
+}
+
 export function playGearShiftSound() {
   if (!audioCtx || !state.engineOn) return;
   const now = audioCtx.currentTime;

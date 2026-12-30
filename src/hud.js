@@ -1,4 +1,5 @@
-import { state } from './state.js';
+import { getWeatherLabel, state } from './state.js';
+import { computeScore, isCleanRun, rankPlayers } from './score.js';
 import { getStageNumber } from './maps.js';
 import { chassisBody } from './physics.js';
 import { activeMap } from './mapBuilder.js';
@@ -48,6 +49,52 @@ export function showToast(msg, ms = 2200) {
   showToast._t = setTimeout(() => el.classList.add('hidden'), ms);
 }
 
+const formatDuration = (ms) => {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+};
+
+/** Fills the finish screen; called again whenever other players change */
+export function renderResults() {
+  if (!state.result) return;
+  const players = state.mode === 'mp'
+    ? state.roomPlayers
+    : { me: { ...state.result, name: state.playerName, score: computeScore(state.result), finishTime: state.finishedAt } };
+  const ranked = rankPlayers(players);
+  const [leader] = ranked;
+  if (!leader) return;
+  const everyoneDone = ranked.every((player) => player.finished);
+
+  let title = 'FINISH!';
+  if (state.mode === 'mp') title = `${everyoneDone ? 'Pemenang' : 'Pemimpin sementara'}: ${leader.name}`;
+  let note = isCleanRun(leader)
+    ? 'Lintasan bersih: tanpa reset dan tanpa kerusakan.'
+    : 'Belum ada lintasan bersih, jadi urutan memakai skor tertinggi.';
+  if (state.mode !== 'mp' && !isCleanRun(leader)) note = 'Selesaikan tanpa reset dan kerusakan untuk bonus lintasan bersih.';
+
+  document.getElementById('result-title').textContent = title;
+  document.getElementById('result-note').textContent = note;
+  document.getElementById('result-rows').replaceChildren(
+    ...ranked.map((player, index) => {
+      const row = document.createElement('tr');
+      if (isCleanRun(player) && player.finished) row.className = 'clean';
+      const time = player.finished ? formatDuration(player.finishTime - state.raceStartedAt) : 'Di jalur';
+      const cells = [index + 1, player.name, time, player.resets, player.damageEvents, player.score];
+      row.append(...cells.map((value) => Object.assign(document.createElement('td'), { textContent: value })));
+      return row;
+    })
+  );
+}
+
+export function showResults() {
+  renderResults();
+  document.getElementById('result-overlay').classList.remove('hidden');
+}
+
+export function hideResults() {
+  document.getElementById('result-overlay').classList.add('hidden');
+}
+
 export function updateHUD() {
   const speed = Math.round(chassisBody.velocity.length() * 3.6);
   const speedEl = document.getElementById('speed-val');
@@ -76,7 +123,7 @@ export function updateHUD() {
     const countdown = state.raceStartedAt > Date.now()
       ? ` · START ${Math.ceil((state.raceStartedAt - Date.now()) / 1000)}`
       : '';
-    roomStatus.textContent = `SERVER ${state.roomCode} · ${state.isHost ? 'HOST' : 'PLAYER'} · ${Object.keys(state.roomPlayers).length}/10 · ${state.weather.toUpperCase()}${countdown}`;
+    roomStatus.textContent = `SERVER ${state.roomCode} · ${state.isHost ? 'HOST' : 'PLAYER'} · ${Object.keys(state.roomPlayers).length}/10 · ${getWeatherLabel()}${countdown}`;
   }
 
   state.tirePsi.forEach((psi, index) => {

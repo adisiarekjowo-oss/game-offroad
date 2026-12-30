@@ -29,15 +29,19 @@
         <div class="input-group">
           <label for="room-weather">Cuaca (di multiplayer ditentukan host)</label>
           <select id="room-weather">
-            <option value="clear-day">Cerah · Siang</option>
-            <option value="clear-evening">Cerah · Sore</option>
-            <option value="clear-night">Cerah · Malam</option>
-            <option value="rain-day">Hujan · Siang</option>
-            <option value="rain-evening">Hujan · Sore</option>
-            <option value="rain-night">Hujan · Malam</option>
-            <option value="snow-day">Salju · Siang</option>
-            <option value="snow-evening">Salju · Sore</option>
-            <option value="snow-night">Salju · Malam</option>
+            <option value="clear">Cerah</option>
+            <option value="hot">Panas</option>
+            <option value="rain">Hujan</option>
+            <option value="storm">Hujan petir</option>
+            <option value="snow">Salju</option>
+          </select>
+        </div>
+        <div class="input-group">
+          <label for="room-time">Suasana</label>
+          <select id="room-time">
+            <option value="day">Siang</option>
+            <option value="evening">Sore</option>
+            <option value="night">Malam</option>
           </select>
         </div>
         <div class="menu-buttons">
@@ -45,6 +49,24 @@
           <button id="btn-mp" class="btn secondary">BUAT / GABUNG SERVER</button>
         </div>
         <p id="mp-status" class="status-text"></p>
+      </div>
+    </div>
+
+    <!-- Hasil Akhir -->
+    <div id="result-overlay" class="overlay hidden">
+      <div class="menu-card result-card">
+        <h1 id="result-title">FINISH!</h1>
+        <p id="result-note" class="subtitle"></p>
+        <table class="result-table">
+          <thead>
+            <tr><th>#</th><th>Pengemudi</th><th>Waktu</th><th>Reset</th><th>Rusak</th><th>Skor</th></tr>
+          </thead>
+          <tbody id="result-rows"></tbody>
+        </table>
+        <div class="menu-buttons">
+          <button id="btn-result-menu" class="btn primary">KEMBALI KE MENU</button>
+          <button id="btn-result-close" class="btn secondary">LIHAT JALUR</button>
+        </div>
       </div>
     </div>
 
@@ -134,11 +156,12 @@
           <button id="btn-winch" class="chip">WINCH [E]</button>
         </div>
         <div class="drivetrain-row">
+          <button id="btn-camera" class="chip">KAMERA [P]</button>
           <button id="btn-reset-stage" class="chip">RESET [C]</button>
           <button id="btn-menu" class="chip">MENU [ESC]</button>
         </div>
         <div class="controls-hint">
-          WASD: Jalan • Space: Rem Tangan • G: 2WD/4H/4L • L: Diff Lock • E: Winch • R: Tarik Winch • F: Servis Base Camp • C: Reset ke checkpoint terakhir
+          WASD: Jalan • Space: Rem Tangan • G: 2WD/4H/4L • L: Diff Lock • E: Winch • R: Tarik Winch • F: Servis Base Camp • C: Reset ke checkpoint terakhir • P: Ganti kamera
         </div>
       </div>
     </div>

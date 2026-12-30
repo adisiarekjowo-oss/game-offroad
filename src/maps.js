@@ -218,7 +218,168 @@ function billyGoatTerrainHeight(x, z) {
   return bluffClimb(z) + camber + rockNoise + cliffShelf + cliffDrop - gorges;
 }
 
+// dropSide 0 is a ridge that falls away on both sides; tilt leans the lane toward the drop
+const EXTREME_LEDGES = [
+  { from: 87, to: 129, dropSide: 1, halfWidth: 1.8 },
+  { from: 165, to: 197, dropSide: 0, halfWidth: 1.9 },
+  { from: 257, to: 301, dropSide: -1, halfWidth: 1.8, tilt: 0.12 },
+  { from: 380, to: 414, dropSide: 1, halfWidth: 1.7 },
+];
+const EXTREME_BRIDGES = [
+  { z: 312, length: 10, width: 3.6 },
+  { z: 330, length: 9, width: 3.2 },
+];
+const EXTREME_MOGULS = [
+  { from: 54, to: 84 },
+  { from: 133, to: 159 },
+  { from: 343, to: 372 },
+];
+const EXTREME_ROCK_STEPS = [345, 351, 357, 363, 369];
+const EXTREME_REST_Z = 209;
+const EXTREME_CLIMB = [
+  [5, 0], [20, 0.5], [48, 12], [56, 13], [84, 16], [128, 21], [134, 21], [158, 19], [164, 20],
+  [196, 26], [201, 27], [217, 27], [223, 26.5], [252, 15], [258, 15], [300, 20], [306, 20.5],
+  [318, 22], [324, 23.5], [336, 25], [342, 25.5], [372, 36], [378, 36.5], [412, 41], [420, 40], [450, 40],
+];
+
+function extremeTrailX(z) {
+  const along = Math.max(5, Math.min(430, z)) - 5;
+  const sweep = 16 * Math.sin((along * Math.PI * 2) / 150) + 4.5 * Math.sin((along * Math.PI * 2) / 62 + 1);
+  return smooth01(along / 25) * sweep;
+}
+
+function extremeClimb(z) {
+  if (z <= EXTREME_CLIMB[0][0]) return 0;
+  const next = EXTREME_CLIMB.findIndex(([keyZ]) => z <= keyZ);
+  if (next < 0) return EXTREME_CLIMB.at(-1)[1] + EXTREME_ROCK_STEPS.length * 0.35;
+  const [startZ, startY] = EXTREME_CLIMB[next - 1];
+  const [endZ, endY] = EXTREME_CLIMB[next];
+  const steps = EXTREME_ROCK_STEPS.reduce((sum, stepZ) => sum + 0.35 * smooth01(z - stepZ), 0);
+  return THREE.MathUtils.lerp(startY, endY, smooth01((z - startZ) / (endZ - startZ))) + steps;
+}
+
+/** How far a point is into a cliff section (0-1) and which side drops */
+function extremeLedge(z) {
+  const ledge = EXTREME_LEDGES.find(({ from, to }) => z > from && z < to);
+  if (!ledge) return { amount: 0, dropSide: 1, halfWidth: 4.2, tilt: 0 };
+  const { from, to, dropSide, halfWidth, tilt = 0 } = ledge;
+  return { amount: smooth01((z - from) / 5) * smooth01((to - z) / 5), dropSide, halfWidth, tilt };
+}
+
+function extremeHalfWidth(z) {
+  const { amount, halfWidth } = extremeLedge(z);
+  const restPad = 5 * smooth01((z - EXTREME_REST_Z + 9) / 4) * smooth01((EXTREME_REST_Z + 9 - z) / 4);
+  return THREE.MathUtils.lerp(4.2, halfWidth, amount) + restPad;
+}
+
+function extremeTerrainHeight(x, z) {
+  const routeSlope = (extremeTrailX(z + 1) - extremeTrailX(z - 1)) / 2;
+  const climbSlope = (extremeClimb(z + 1) - extremeClimb(z - 1)) / 2;
+  const stretch = Math.hypot(1, routeSlope);
+  const side = (x - extremeTrailX(z)) / stretch;
+  const halfWidth = extremeHalfWidth(z);
+  const { amount, dropSide, tilt } = extremeLedge(z);
+
+  // Keeps the lane level across even where a diagonal trail climbs
+  const bench = ((climbSlope * routeSlope) / stretch) * Math.max(-9, Math.min(9, side));
+  const outside = Math.max(0, Math.abs(side) - halfWidth);
+  const bank =
+    1.5 * smooth01(outside / 5) +
+    (0.8 * Math.sin(x * 0.23 + z * 0.11) + 0.6 * Math.cos(z * 0.19 - x * 0.07)) * smooth01(outside / 6);
+  const drops = dropSide === 0 || Math.sign(side) === dropSide;
+  const cliff = drops ? -18 * smooth01(outside / 3.5) : 11 * smooth01(outside / 3);
+  const lean = -tilt * amount * dropSide * Math.max(-halfWidth, Math.min(halfWidth, side));
+  const moguls = EXTREME_MOGULS.reduce(
+    (sum, { from, to }) => sum + 0.17 * smooth01((z - from) / 3) * smooth01((to - z) / 3) * Math.sin(z * 1.25 + side * 1.3),
+    0
+  );
+  const bumps = 0.06 * Math.sin(z * 1.1) + 0.04 * Math.sin(z * 2.3 + x) + moguls;
+  const gorge = EXTREME_BRIDGES.reduce(
+    (sum, bridge) => sum + 13 * Math.exp(-Math.pow((z - bridge.z) / (bridge.length * 0.375), 4)),
+    0
+  );
+  // Hills close off both ends of the corridor
+  const endHills = 8 * smooth01((z - 427) / 5) + 7 * smooth01((-8 - z) / 6);
+  return extremeClimb(z) + bench + lean + THREE.MathUtils.lerp(bank, cliff, amount) + bumps - gorge + endHills;
+}
+
+const EXTREME_STAGES = toStages([
+  [5, 'Start / persiapan'],
+  [20, 'Tanjakan lumpur'],
+  [52, 'Kebun batu'],
+  [86, 'Tebing pertama'],
+  [132, 'Kubangan dalam'],
+  [162, 'Punggungan sempit'],
+  [200, 'Rest area'],
+  [222, 'Turunan licin'],
+  [256, 'Tebing miring'],
+  [305, 'Dua jembatan'],
+  [340, 'Undakan terjal'],
+  [378, 'Tebing terakhir'],
+  [419, 'Finish'],
+]);
+
+/** Signed distance from the trail center, measured across the trail */
+export function getTrailOffset(map, x, z) {
+  return (x - map.routeX(z)) / Math.hypot(1, (map.routeX(z + 0.5) - map.routeX(z - 0.5)));
+}
+
 export const AVAILABLE_MAPS = [
+  {
+    id: 'extreme',
+    label: 'E — Jalur Ekstrem (Lumpur, Tebing, Jurang)',
+    skyColor: 0xa9bfc4,
+    fogDensity: 0.02,
+    sunIntensity: 1.5,
+    hemiIntensity: 1.0,
+    groundColorLow: 0x3c5234,
+    groundColorMid: 0x4a5338,
+    groundColorHigh: 0x6a665b,
+    treeCount: 3000,
+    rockCount: 130,
+    grassCount: 8000,
+    grassColor: 0x6f8a52,
+    grassHeight: 0.7,
+    routeX: extremeTrailX,
+    stages: EXTREME_STAGES,
+    stageCount: 12,
+    finishZ: 419,
+    sizeX: 160,
+    sizeZ: 464,
+    zMax: 440,
+    fuelUse: 0.5,
+    bridges: EXTREME_BRIDGES,
+    restArea: { z: EXTREME_REST_Z, side: 1 },
+    halfWidth: extremeHalfWidth,
+    ledge: extremeLedge,
+    trailHeight: extremeClimb,
+    corridor: 30,
+    drawDistance: 150,
+    routeSamples: 851,
+    technical: true,
+    debrisZ: [58, 65, 72, 79, 348],
+    debrisScale: 1.5,
+    logHeight: 0.04,
+    mudSections: [
+      { from: 20, to: 49 },
+      { from: 99, to: 113 },
+      { from: 133, to: 159 },
+      { from: 176, to: 186 },
+      { from: 224, to: 253 },
+      { from: 269, to: 284 },
+      { from: 389, to: 404 },
+    ],
+    surfaceType: 'grass',
+    routeSurfaceType: 'mud',
+    mudGrip: 0.42,
+    mudDrag: 0.09,
+    waterGrip: 0.72,
+    waterDrag: 0.35,
+    trailColor: 0x5a4430,
+    trailEdgeColor: 0x46503a,
+    mudZones: [],
+    heightFn: extremeTerrainHeight,
+  },
   {
     id: 'forest',
     label: 'D — Pyengana Jeep Track',
@@ -238,6 +399,11 @@ export const AVAILABLE_MAPS = [
     stages: FOREST_STAGES,
     stageCount: 20,
     finishZ: 143,
+    restArea: { z: 90, side: -1 },
+    trailHeight: (z) => forestElevation(clamp01((z - 5) / 150)),
+    routeSamples: 301,
+    technical: true,
+    debrisZ: FOREST_STAGES.map((stage) => stage.z),
     surfaceType: 'grass',
     routeSurfaceType: 'mud',
     mudGrip: 0.48,
@@ -276,6 +442,7 @@ export const AVAILABLE_MAPS = [
     stages: ROCKY_STAGES,
     stageCount: 10,
     finishZ: 84,
+    restArea: { z: 46, side: 1 },
     surfaceType: 'rock',
     routeSurfaceType: 'rock',
     mudGrip: 0.42,
@@ -306,6 +473,7 @@ export const AVAILABLE_MAPS = [
     stages: DESERT_STAGES,
     stageCount: 8,
     finishZ: 78,
+    restArea: { z: 60, side: 1 },
     surfaceType: 'sand',
     routeSurfaceType: 'dirt',
     mudGrip: 0.52,
@@ -337,6 +505,8 @@ export const AVAILABLE_MAPS = [
     stages: BLUFF_STAGES,
     stageCount: 7,
     finishZ: 81,
+    restArea: { z: 45, side: 1 },
+    trailHeight: bluffClimb,
     bridges: BLUFF_BRIDGES,
     surfaceType: 'rock',
     routeSurfaceType: 'rock',

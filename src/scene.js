@@ -49,3 +49,34 @@ export function updateSunShadow(focus) {
   sun.target.position.copy(focus).divideScalar(SHADOW_SNAP).round().multiplyScalar(SHADOW_SNAP);
   sun.position.copy(sun.target.position).add(SUN_OFFSET);
 }
+
+const CHASE_FOV = 62;
+const COCKPIT_FOV = 74;
+const FACE_FORWARD = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+const look = { yaw: 0, pitch: 0 };
+const lookRotation = new THREE.Quaternion();
+const lookEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+export let cockpitView = false;
+
+export function setCockpitView(enabled, car) {
+  cockpitView = enabled;
+  look.yaw = 0;
+  look.pitch = 0;
+  controls.enabled = !enabled;
+  camera.fov = enabled ? COCKPIT_FOV : CHASE_FOV;
+  camera.updateProjectionMatrix();
+  if (!enabled) camera.position.set(0, 4.2, -9).applyQuaternion(car.quaternion).add(car.position);
+}
+
+/** Puts the camera at the driver's eyes; dragging the mouse looks around */
+export function updateCockpitCamera(car, eye) {
+  camera.position.set(eye[0], eye[1], eye[2]).applyQuaternion(car.quaternion).add(car.position);
+  lookRotation.setFromEuler(lookEuler.set(look.pitch, look.yaw, 0));
+  camera.quaternion.copy(car.quaternion).multiply(FACE_FORWARD).multiply(lookRotation);
+}
+
+canvas.addEventListener('pointermove', (event) => {
+  if (!cockpitView || !event.buttons) return;
+  look.yaw = THREE.MathUtils.clamp(look.yaw + event.movementX * 0.004, -2.4, 2.4);
+  look.pitch = THREE.MathUtils.clamp(look.pitch + event.movementY * 0.004, -0.7, 0.7);
+});

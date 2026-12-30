@@ -3,14 +3,14 @@ import { AVAILABLE_CARS, GEAR_SPECS, keys, state } from './state.js';
 import {
   AVAILABLE_MAPS,
   clamp01,
-  forestTrailX,
   getStageNumber,
+  getTrailOffset,
   smooth01,
 } from './maps.js';
 import { updateEngineAudio } from './audio.js';
-import { camera, controls, renderer, scene, updateSunShadow } from './scene.js';
+import { camera, cockpitView, controls, renderer, scene, updateCockpitCamera, updateSunShadow } from './scene.js';
 import { chassisBody, vehicle, world } from './physics.js';
-import { activeMap, buildMap, getTerrainHeight } from './mapBuilder.js';
+import { activeMap, buildMap, getTerrainHeight, getTrailHeight, isInRestArea, isOnMud, streamScenery } from './mapBuilder.js';
 import {
   activeWheelGroups,
   chassisMesh,
@@ -20,6 +20,8 @@ import {
   winchLine,
 } from './vehicle.js';
 import {
+  getWeatherGrip,
+  getWeatherKind,
   spawnMudSpray,
   spawnSmoke,
   spawnTireRut,
@@ -29,7 +31,7 @@ import {
   updateWaterRipples,
   updateWeatherEffects,
 } from './effects.js';
-import { showToast, updateHUD } from './hud.js';
+import { showResults, showToast, updateHUD } from './hud.js';
 import { updateRemotePlayers } from './multiplayer.js';
 import { injectModMenuInStartScreen, resetToPreviousStage } from './controls.js';
 
@@ -46,9 +48,80 @@ const clock = new THREE.Clock();
 const prevChassisPos = new THREE.Vector3();
 let netTimer = 0;
 
+const CRASH_SPEED = 5;
+let crashCooldown = 0;
+let troubleTime = 0;
+let wasInRestArea = false;
+
+chassisBody.addEventListener('collide', ({ contact }) => {
+  if (!state.started || state.finished || crashCooldown > 0 || state.terrainRecoveryCooldown > 0) return;
+  const impact = Math.abs(contact.getImpactVelocityAlongNormal());
+  if (impact < CRASH_SPEED) return;
+  crashCooldown = 1.5;
+  state.damageEvents += 1;
+  state.engineHealth = Math.max(0, state.engineHealth - 8 - (impact - CRASH_SPEED) * 7);
+  showToast('Benturan keras! Mesin rusak.');
+});
+
+function hasFallen() {
+  const { x, y, z } = chassisBody.position;
+  if (y < getTerrainHeight(x, z) - 0.75) return true;
+  return Boolean(activeMap.trailHeight) && y < getTrailHeight(z) - 3.5;
+}
+
+/** Returns why the car needs a respawn and how long to wait first */
+function getTrouble() {
+  if (hasFallen()) return ['Jatuh ke jurang', 0.6];
+  const { x, z } = chassisBody.position;
+  if (activeMap.corridor && Math.abs(getTrailOffset(activeMap, x, z)) > activeMap.corridor - 4) {
+    return ['Keluar jalur', 0.6];
+  }
+  if (chassisBody.velocity.length() > 0.8) return null;
+  const { x: qx, z: qz } = chassisBody.quaternion;
+  if (1 - 2 * (qx * qx + qz * qz) < 0.2) return ['Mobil terbalik', 2.5];
+  if (state.fuel <= 0) return ['Bensin habis', 2.5];
+  if (state.engineHealth <= 0) return ['Mesin mogok', 2.5];
+  return null;
+}
+
+function updateRecovery(dt) {
+  const trouble = state.terrainRecoveryCooldown === 0 ? getTrouble() : null;
+  troubleTime = trouble ? troubleTime + dt : 0;
+  if (trouble && troubleTime >= trouble[1]) {
+    troubleTime = 0;
+    resetToPreviousStage(trouble[0]);
+  }
+}
+
+function updateRestArea(dt) {
+  const inside = isInRestArea(chassisBody.position.x, chassisBody.position.z);
+  if (inside && !wasInRestArea) showToast('Rest area: berhenti di sini untuk isi bensin dan servis.', 3500);
+  wasInRestArea = inside;
+  if (!inside || chassisBody.velocity.length() > 1) return;
+
+  const needsService = state.fuel < 100 || state.engineHealth < 100;
+  state.fuel = Math.min(100, state.fuel + 25 * dt);
+  state.engineHealth = Math.min(100, state.engineHealth + 15 * dt);
+  state.engineTemp = Math.max(80, state.engineTemp - 8 * dt);
+  if (needsService && state.fuel === 100 && state.engineHealth === 100) showToast('Bensin penuh, mobil siap jalan!');
+}
+
+function finishRun() {
+  state.finished = true;
+  state.finishedAt = Date.now();
+  state.result = {
+    stage: activeMap.stageCount,
+    resets: state.resetCount,
+    damageEvents: state.damageEvents,
+    finished: true,
+  };
+  showResults();
+}
+
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
+  crashCooldown = Math.max(0, crashCooldown - dt);
   state.terrainRecoveryCooldown = Math.max(0, state.terrainRecoveryCooldown - dt);
   updateWaterRipples(dt);
   updateMudSpray(dt);
@@ -90,10 +163,7 @@ function animate() {
   const handbrake = keys.Space ? 1 : 0;
 
   const gearSpec = GEAR_SPECS[state.gear];
-  const inMud = state.mudZones.some(
-    (mz) =>
-      Math.hypot(chassisBody.position.x - mz.x, chassisBody.position.z - mz.z) < mz.r
-  );
+  const inMud = isOnMud(chassisBody.position.x, chassisBody.position.z);
   const inWater = (activeMap.waterZones || []).some(
     (zone) =>
       Math.hypot(chassisBody.position.x - zone.x, chassisBody.position.z - zone.z) < zone.r
@@ -107,7 +177,7 @@ function animate() {
     chassisBody.velocity.x * forwardDirection.x +
     chassisBody.velocity.y * forwardDirection.y +
     chassisBody.velocity.z * forwardDirection.z;
-  const forestTrail = activeMap.id === 'forest' && Math.abs(chassisBody.position.x - forestTrailX(chassisBody.position.z)) < 8;
+  const forestTrail = activeMap.technical && Math.abs(chassisBody.position.x - activeMap.routeX(chassisBody.position.z)) < 8;
   const uphillDirection = new THREE.Vector3(0, 0, 1).applyQuaternion(chassisMesh.quaternion);
   const terrainGradeX = (getTerrainHeight(chassisBody.position.x + 1, chassisBody.position.z) - getTerrainHeight(chassisBody.position.x - 1, chassisBody.position.z)) / 2;
   const terrainGradeZ = (getTerrainHeight(chassisBody.position.x, chassisBody.position.z + 1) - getTerrainHeight(chassisBody.position.x, chassisBody.position.z - 1)) / 2;
@@ -159,13 +229,13 @@ function animate() {
   // Konsumsi bahan bakar dan suhu: beban tanjakan/lumpur menambah panas, radiator selalu membuang panas.
   if (engineReady && gas) {
     const fuelRate = state.driveMode === '4L' ? 1.1 : state.driveMode === '4H' ? 0.75 : 0.45;
-    state.fuel = Math.max(0, state.fuel - fuelRate * (0.2 + state.throttle * 0.8) * dt);
+    state.fuel = Math.max(0, state.fuel - fuelRate * (activeMap.fuelUse ?? 1) * (0.2 + state.throttle * 0.8) * dt);
   }
 
   const gradeLoad = clamp01(uphillGrade / 0.65);
   const wetCoolingPenalty = inMud ? 0.5 : inWater ? 0.38 : 0;
   const engineHeat = engineReady
-    ? 0.28 + state.throttle * (0.58 + gradeLoad * 0.95) + wetCoolingPenalty
+    ? 0.28 + state.throttle * (0.58 + gradeLoad * 0.95) + wetCoolingPenalty + (getWeatherKind() === 'hot' ? 0.45 : 0)
     : 0;
   const radiatorCooling = engineReady
     ? 0.5 + Math.max(0, state.engineTemp - 78) * 0.035
@@ -178,9 +248,6 @@ function animate() {
       state.engineDamageActive = true;
     }
     state.engineHealth = Math.max(0, state.engineHealth - 0.35 * dt);
-  } else if (state.engineTemp < 96 && state.engineHealth < 100) {
-    state.engineHealth = Math.min(100, state.engineHealth + 1.5 * dt);
-    if (state.engineTemp < 110) state.engineDamageActive = false;
   } else if (state.engineTemp < 110) {
     state.engineDamageActive = false;
   }
@@ -235,6 +302,7 @@ function animate() {
     crawlSpeedBrake
   );
 
+  const weatherGrip = getWeatherGrip();
   for (let i = 0; i < 4; i++) {
 const surfaceGrip = inWater
       ? activeMap.waterGrip ?? 0.72
@@ -243,10 +311,10 @@ const surfaceGrip = inWater
         : 1;
     const diffGrip = state.diffLock ? 1.18 : 1;
     const pressureGrip = Math.max(0.82, Math.min(1.14, 1 + (24 - state.tirePsi[i]) * 0.012));
-    const lowRangeCrawlGrip = inMud && (state.driveMode === '4L' || state.diffLock) ? 1.35 : 0.9;
+    const lowRangeCrawlGrip = inMud && (state.driveMode === '4L' || state.diffLock) ? 1.35 : 0.9 * weatherGrip;
     vehicle.wheelInfos[i].frictionSlip = Math.max(
       lowRangeCrawlGrip,
-      2.6 * surfaceGrip * diffGrip * pressureGrip
+      2.6 * surfaceGrip * weatherGrip * diffGrip * pressureGrip
     );
 
     const drivenWheels = state.driveMode === '2WD' ? 2 : 4;
@@ -274,26 +342,22 @@ const surfaceGrip = inWater
 
   updateRemotePlayers();
   prevChassisPos.copy(chassisMesh.position);
+  streamScenery(chassisBody.position.z);
   world.step(1 / 60, dt, 6);
 
-  if (Math.abs(chassisBody.position.x - activeMap.routeX(chassisBody.position.z)) < 10) {
+  if (!hasFallen() && Math.abs(chassisBody.position.x - activeMap.routeX(chassisBody.position.z)) < 10) {
     activeMap.stages.slice(0, -1).forEach((stage, index) => {
       if (chassisBody.position.z > stage.z + 1) {
         state.checkpointStageIndex = Math.max(state.checkpointStageIndex, index);
       }
     });
     if (chassisBody.position.z > activeMap.finishZ + 2 && !state.finished) {
-      state.finished = true;
-      showToast(`Stage ${activeMap.stageCount} selesai! Finish.`);
+      finishRun();
     }
   }
 
-  const groundHeight = getTerrainHeight(chassisBody.position.x, chassisBody.position.z);
-  if (chassisBody.position.y < groundHeight - 0.75 && state.terrainRecoveryCooldown === 0) {
-    resetToPreviousStage();
-    state.terrainRecoveryCooldown = 3;
-    showToast('Jatuh dari lintasan: reset ke checkpoint sebelumnya.');
-  }
+  updateRestArea(dt);
+  updateRecovery(dt);
 
   // Sync Chassis
   chassisMesh.position.copy(chassisBody.position);
@@ -347,10 +411,8 @@ const surfaceGrip = inWater
       const groundY = getTerrainHeight(wp.x, wp.z);
       const nearGround = wp.y - (info.radius || 0.45) <= groundY + 0.35;
       if (!info.isInContact && !nearGround) continue;
-      const onMud = state.mudZones.some(
-        (mz) => Math.hypot(wp.x - mz.x, wp.z - mz.z) < mz.r * 1.15
-      );
-      if (onMud || activeMap.id === 'forest' || activeMap.id === 'swamp') {
+      const onMud = isOnMud(wp.x, wp.z, 1.15);
+      if (onMud || activeMap.technical || activeMap.id === 'swamp') {
         spawnTireRut(wp, yaw, onMud);
       }
     }
@@ -375,10 +437,15 @@ const surfaceGrip = inWater
   }
 
   // Kamera mengikuti mobil, bebas diputar dengan mouse
-  const deltaMove = chassisMesh.position.clone().sub(prevChassisPos);
-  camera.position.add(deltaMove);
-  controls.target.copy(chassisMesh.position).add(new THREE.Vector3(0, 0.8, 0));
-  controls.update();
+  if (cockpitView) {
+    const car = AVAILABLE_CARS.find(({ file }) => file === state.selectedCar);
+    updateCockpitCamera(chassisMesh, car.eye);
+  } else {
+    const deltaMove = chassisMesh.position.clone().sub(prevChassisPos);
+    camera.position.add(deltaMove);
+    controls.target.copy(chassisMesh.position).add(new THREE.Vector3(0, 0.8, 0));
+    controls.update();
+  }
 
   // Multiplayer state and clean-race scoring (10 Hz)
   netTimer += dt;

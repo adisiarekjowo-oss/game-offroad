@@ -1,17 +1,16 @@
 import { createServer } from 'node:http';
 import { Server } from 'socket.io';
 import { randomInt } from 'node:crypto';
+import { computeScore } from './src/score.js';
 
 const PORT = Number(process.env.PORT) || 3001;
 const MAX_PLAYERS = 10;
 const BROADCAST_INTERVAL_MS = 50;
 const EMPTY_ROOM_GRACE_MS = 60000;
-const VALID_WEATHER = new Set([
-  'clear-day', 'clear-evening', 'clear-night',
-  'rain-day', 'rain-evening', 'rain-night',
-  'snow-day', 'snow-evening', 'snow-night',
-]);
-const VALID_MAPS = new Set(['forest', 'rocky', 'desert', 'swamp']);
+const VALID_WEATHER = new Set(
+  ['clear', 'hot', 'rain', 'storm', 'snow'].flatMap((kind) => ['day', 'evening', 'night'].map((time) => `${kind}-${time}`))
+);
+const VALID_MAPS = new Set(['extreme', 'forest', 'rocky', 'desert', 'swamp']);
 const rooms = new Map();
 const httpServer = createServer();
 const io = new Server(httpServer, { cors: { origin: '*' }, maxHttpBufferSize: 1e5 });
@@ -91,7 +90,7 @@ io.on('connection', (socket) => {
         code: makeRoomCode(),
         hostId: socket.id,
         weather: VALID_WEATHER.has(payload.weather) ? payload.weather : 'clear-day',
-        mapId: VALID_MAPS.has(payload.mapId) ? payload.mapId : 'forest',
+        mapId: VALID_MAPS.has(payload.mapId) ? payload.mapId : 'extreme',
         raceStartedAt: Date.now() + 10000,
         players: new Map(),
         sessions: new Map(),
@@ -139,19 +138,22 @@ io.on('connection', (socket) => {
       player.pos = {
         x: Math.max(-500, Math.min(500, update.pos.x)),
         y: Math.max(-100, Math.min(300, update.pos.y)),
-        z: Math.max(-50, Math.min(300, update.pos.z)),
+        z: Math.max(-50, Math.min(600, update.pos.z)),
       };
     }
     if (update.quat && ['x', 'y', 'z', 'w'].every((key) => Number.isFinite(update.quat[key]))) {
       player.quat = Object.fromEntries(['x', 'y', 'z', 'w'].map((key) => [key, update.quat[key]]));
     }
-    if (Number.isInteger(update.stage)) player.stage = Math.max(1, Math.min(20, update.stage));
-    if (Number.isInteger(update.resets)) player.resets = Math.max(0, Math.min(999, update.resets));
-    if (Number.isInteger(update.damageEvents)) player.damageEvents = Math.max(0, Math.min(999, update.damageEvents));
-    player.score = Math.max(0, player.stage * 100 - player.resets * 35 - player.damageEvents * 20);
-    if (typeof update.finished === 'boolean' && update.finished && !player.finished) {
-      player.finished = true;
-      player.finishTime = Date.now();
+    // Results are final once a player has finished
+    if (!player.finished) {
+      if (Number.isInteger(update.stage)) player.stage = Math.max(1, Math.min(20, update.stage));
+      if (Number.isInteger(update.resets)) player.resets = Math.max(0, Math.min(999, update.resets));
+      if (Number.isInteger(update.damageEvents)) player.damageEvents = Math.max(0, Math.min(999, update.damageEvents));
+      if (update.finished === true) {
+        player.finished = true;
+        player.finishTime = Date.now();
+      }
+      player.score = computeScore(player);
     }
     player.updatedAt = Date.now();
     room.dirty = true;
