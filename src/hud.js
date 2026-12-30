@@ -1,5 +1,5 @@
 import { state } from './state.js';
-import { getForestStageNumber } from './maps.js';
+import { getStageNumber } from './maps.js';
 import { chassisBody } from './physics.js';
 import { activeMap } from './mapBuilder.js';
 
@@ -55,17 +55,14 @@ export function updateHUD() {
 
   const stageStatus = document.getElementById('stage-status');
   if (stageStatus) {
-    if (activeMap.id === 'forest') {
-      const currentStage = state.finished
-        ? 'FINISH · STAGE 20 / 20'
-        : `STAGE ${getForestStageNumber(chassisBody.position.z)} / 20`;
-      const checkpoint = state.checkpointStageIndex >= 0
-        ? `Checkpoint: ${state.checkpointStageIndex + 1}`
-        : 'Checkpoint: Start';
-      stageStatus.textContent = `${currentStage} · ${checkpoint}`;
-    } else {
-      stageStatus.textContent = activeMap.label;
-    }
+    const total = activeMap.stageCount;
+    const currentStage = state.finished
+      ? `FINISH · STAGE ${total} / ${total}`
+      : `STAGE ${getStageNumber(activeMap, chassisBody.position.z)} / ${total}`;
+    const checkpoint = state.checkpointStageIndex >= 0
+      ? `Checkpoint: ${state.checkpointStageIndex + 1}`
+      : 'Checkpoint: Start';
+    stageStatus.textContent = `${currentStage} · ${checkpoint}`;
   }
 
   const onlineCount = document.getElementById('online-count');

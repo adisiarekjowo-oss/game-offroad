@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { AVAILABLE_CARS, GEAR_SPECS, keys, state } from './state.js';
-import { AVAILABLE_MAPS, FOREST_STAGES, forestTrailX } from './maps.js';
+import { AVAILABLE_MAPS } from './maps.js';
 import { initEngineAudio, playGearShiftSound, updateEngineAudio } from './audio.js';
 import { camera, controls, renderer, scene } from './scene.js';
 import { chassisBody, world } from './physics.js';
@@ -226,18 +226,12 @@ function toggleWinch() {
 }
 
 export function resetToPreviousStage() {
-  const checkpointStage =
-    activeMap.id === 'forest' && state.checkpointStageIndex >= 0
-      ? FOREST_STAGES[state.checkpointStageIndex]
-      : null;
+  const checkpointStage = activeMap.stages[state.checkpointStageIndex] ?? null;
   const spawnZ = checkpointStage ? checkpointStage.z - 3 : 4;
-  const spawnX = activeMap.id === 'forest' ? forestTrailX(spawnZ) : 0;
+  const spawnX = activeMap.routeX(spawnZ);
   const spawnY = getTerrainHeight(spawnX, spawnZ) + 0.95;
   chassisBody.position.set(spawnX, spawnY, spawnZ);
-  const heading =
-    activeMap.id === 'forest'
-      ? Math.atan2(forestTrailX(spawnZ + 0.5) - forestTrailX(spawnZ - 0.5), 1)
-      : 0;
+  const heading = Math.atan2(activeMap.routeX(spawnZ + 0.5) - activeMap.routeX(spawnZ - 0.5), 1);
   chassisBody.quaternion.setFromEuler(0, heading, 0);
   chassisBody.velocity.set(0, 0, 0);
   chassisBody.angularVelocity.set(0, 0, 0);
@@ -247,6 +241,7 @@ export function resetToPreviousStage() {
   state.throttle = 0;
   state.rpm = state.engineOn ? 0.16 : 0;
   state.resetCount += 1;
+  state.parked = true;
   state.winchActive = false;
   state.winchAnchor = null;
   winchLine.visible = false;

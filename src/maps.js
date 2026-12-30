@@ -34,17 +34,57 @@ const FOREST_STAGE_LABELS = [
   'Batu dan kayu',
   'Finish',
 ];
-export const FOREST_STAGES = FOREST_STAGE_LABELS.map((label, index) => ({
+const FOREST_STAGES = FOREST_STAGE_LABELS.map((label, index) => ({
   id: index + 1,
   z: index === 0 ? 5 : 10 + (index - 1) * (133 / 18),
   label,
 }));
 
-export function getForestStageNumber(z) {
-  return Math.min(20, 1 + FOREST_STAGES.slice(1).filter((stage) => z > stage.z + 1).length);
+const toStages = (entries) => entries.map(([z, label], index) => ({ id: index + 1, z, label }));
+
+const ROCKY_STAGES = toStages([
+  [5, 'Start / persiapan'],
+  [13, 'Undakan granit'],
+  [21, 'Turunan miring'],
+  [27, 'Undakan kedua'],
+  [35, 'Lereng miring'],
+  [41, 'Undakan ketiga'],
+  [49, 'Punggungan batu'],
+  [57, 'Kemiringan samping'],
+  [66, 'Undakan terjal'],
+  [75, 'Tanjakan akhir'],
+  [84, 'Finish'],
+]);
+
+const DESERT_STAGES = toStages([
+  [5, 'Start / persiapan'],
+  [12, 'Bukit pasir'],
+  [20, 'Punggungan pasir'],
+  [30, 'Lereng miring'],
+  [39, 'Turunan ke sungai'],
+  [47, 'Seberang sungai'],
+  [57, 'Tepi sungai'],
+  [67, 'Tikungan gurun'],
+  [78, 'Finish'],
+]);
+
+// Checkpoints stay off the bridges because a reset spawns on the ground
+const BLUFF_STAGES = toStages([
+  [5, 'Start / persiapan'],
+  [12, 'Tanjakan tebing'],
+  [20, 'Jembatan pertama'],
+  [42, 'Lereng tebing'],
+  [48, 'Jembatan kedua'],
+  [70, 'Undakan batu'],
+  [75, 'Tikungan curam'],
+  [81, 'Finish'],
+]);
+
+export function getStageNumber(map, z) {
+  return Math.min(map.stageCount, 1 + map.stages.slice(1).filter((stage) => z > stage.z + 1).length);
 }
 
-export const FOREST_BRIDGES = [];
+const BLUFF_BRIDGES = [{ z: 30, length: 10 }, { z: 56, length: 10 }];
 
 function forestElevation(progress) {
   const keys = [
@@ -139,26 +179,43 @@ function desertTerrainHeight(x, z) {
   return dunes - riverbed;
 }
 
+function bluffClimb(z) {
+  const progress = clamp01((z - 5) / 78);
+  return (
+    progress * 30 +
+    Math.sin(progress * Math.PI * 6) +
+    0.5 * smooth01((z - 17) / 1.7) +
+    0.5 * smooth01((z - 43) / 1.7) +
+    0.5 * smooth01((z - 71) / 1.7)
+  );
+}
+
 function billyGoatTerrainHeight(x, z) {
   const progress = clamp01((z - 5) / 78);
-  const trailX = swampTrailX(z);
-  const trailDistance = Math.abs(x - trailX);
-  const climb = progress * 42 + 3.1 * Math.sin(progress * Math.PI * 6);
-  const terraces =
-    1.05 * smooth01((z - 18) / 1.7) +
-    0.82 * smooth01((z - 35) / 1.7) +
-    1.05 * smooth01((z - 51) / 1.7) +
-    0.82 * smooth01((z - 67) / 1.7);
-  const camber = (x - trailX) * (0.24 + 0.28 * Math.sin(progress * Math.PI * 6 + 0.4));
+  const offset = x - swampTrailX(z);
+  const routeSlope = (swampTrailX(z + 1) - swampTrailX(z - 1)) / 2;
+  const climbSlope = (bluffClimb(z + 1) - bluffClimb(z - 1)) / 2;
+  const stretch = Math.hypot(1, routeSlope);
+  const trailDistance = Math.abs(offset) / stretch;
+
+  // Cancels the side tilt a diagonal trail gets from the climb
+  const benchSlope = (climbSlope * routeSlope) / (stretch * stretch) + 0.05 * Math.sin(progress * Math.PI * 6);
+  const benchHalfWidth = 5 * stretch;
+  const onBench = Math.max(-benchHalfWidth, Math.min(benchHalfWidth, offset));
+  const bluffSlope = 0.24 + 0.28 * Math.sin(progress * Math.PI * 6 + 0.4);
+  const camber = onBench * benchSlope + (offset - onBench) * bluffSlope;
+
   const rockNoise =
-    (0.65 * Math.sin(x * 0.31 + z * 0.18) + 0.38 * Math.cos(x * 0.52 - z * 0.25)) *
+    (0.28 * Math.sin(x * 0.31 + z * 0.18) + 0.16 * Math.cos(x * 0.52 - z * 0.25)) *
     Math.exp(-(trailDistance * trailDistance) / 42);
-  const cliffShelf = 7 * Math.exp(-Math.pow((trailDistance - 10) / 3, 2));
-  const cliffDrop = -10 * smooth01((trailDistance - 12) / 12);
-  const bridgeCuts =
-    5.5 * Math.exp(-Math.pow((z - 30) / 3.8, 2)) * Math.exp(-Math.pow((x - trailX) / 5.2, 4)) +
-    5.5 * Math.exp(-Math.pow((z - 58) / 3.8, 2)) * Math.exp(-Math.pow((x - trailX) / 5.2, 4));
-  return climb + terraces + camber + rockNoise + cliffShelf + cliffDrop - bridgeCuts;
+  const cliffShelf = 7 * Math.exp(-Math.pow((trailDistance - 11) / 3, 2));
+  const cliffDrop = -10 * smooth01((trailDistance - 13) / 12);
+  const gorges = BLUFF_BRIDGES.reduce(
+    (sum, bridge) =>
+      sum + 6 * Math.exp(-Math.pow((z - bridge.z) / (bridge.length * 0.375), 4)) * Math.exp(-Math.pow(trailDistance / 7, 4)),
+    0
+  );
+  return bluffClimb(z) + camber + rockNoise + cliffShelf + cliffDrop - gorges;
 }
 
 export const AVAILABLE_MAPS = [
@@ -178,6 +235,9 @@ export const AVAILABLE_MAPS = [
     grassColor: 0x829c60,
     grassHeight: 0.76,
     routeX: forestTrailX,
+    stages: FOREST_STAGES,
+    stageCount: 20,
+    finishZ: 143,
     surfaceType: 'grass',
     routeSurfaceType: 'mud',
     mudGrip: 0.48,
@@ -213,6 +273,9 @@ export const AVAILABLE_MAPS = [
     grassColor: 0x88885e,
     grassHeight: 0.48,
     routeX: rockyTrailX,
+    stages: ROCKY_STAGES,
+    stageCount: 10,
+    finishZ: 84,
     surfaceType: 'rock',
     routeSurfaceType: 'rock',
     mudGrip: 0.42,
@@ -240,6 +303,9 @@ export const AVAILABLE_MAPS = [
     grassColor: 0xb09a63,
     grassHeight: 0.4,
     routeX: desertTrailX,
+    stages: DESERT_STAGES,
+    stageCount: 8,
+    finishZ: 78,
     surfaceType: 'sand',
     routeSurfaceType: 'dirt',
     mudGrip: 0.52,
@@ -268,6 +334,10 @@ export const AVAILABLE_MAPS = [
     grassColor: 0x92915f,
     grassHeight: 0.66,
     routeX: swampTrailX,
+    stages: BLUFF_STAGES,
+    stageCount: 7,
+    finishZ: 81,
+    bridges: BLUFF_BRIDGES,
     surfaceType: 'rock',
     routeSurfaceType: 'rock',
     mudGrip: 0.42,

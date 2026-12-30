@@ -233,7 +233,7 @@ export function updateLeaderboard(players = state.roomPlayers) {
   leaderboard.replaceChildren(
     ...ranked.map((player, index) => {
       const clean = player.resets === 0 && player.damageEvents === 0;
-      const status = player.finished ? 'FINISH' : `ST${player.stage || 1}/20`;
+      const status = player.finished ? 'FINISH' : `ST${player.stage || 1}/${activeMap.stageCount}`;
       const row = document.createElement('div');
       // textContent keeps player names from being read as HTML
       row.textContent = `${index + 1}. ${String(player.name || 'Driver').slice(0, 16)} · ${status} · ${player.score || 0}pt · R${player.resets || 0} D${player.damageEvents || 0}${clean ? ' ★' : ''}`;

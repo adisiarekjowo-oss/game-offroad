@@ -2,10 +2,9 @@ import * as THREE from 'three';
 import { AVAILABLE_CARS, GEAR_SPECS, keys, state } from './state.js';
 import {
   AVAILABLE_MAPS,
-  FOREST_STAGES,
   clamp01,
   forestTrailX,
-  getForestStageNumber,
+  getStageNumber,
   smooth01,
 } from './maps.js';
 import { updateEngineAudio } from './audio.js';
@@ -226,7 +225,10 @@ function animate() {
       : 0;
   const firstGearOverspeed = state.gear === '1' ? Math.max(0, forwardSpeedBeforeStep - gearTopSpeed) : 0;
   const crawlSpeedBrake = firstGearOverspeed > 0 ? Math.min(42, 8 + firstGearOverspeed * 30) : 0;
+  // After a reset the car holds on slopes until a gear is picked
+  if (state.gear !== 'N') state.parked = false;
   const brakeForce = Math.max(
+    state.parked ? 65 : 0,
     handbrake ? 65 : 0,
     brakeInput ? 42 : 0,
     engineBrake,
@@ -274,18 +276,15 @@ const surfaceGrip = inWater
   prevChassisPos.copy(chassisMesh.position);
   world.step(1 / 60, dt, 6);
 
-  if (activeMap.id === 'forest') {
-    const nearTrail = Math.abs(chassisBody.position.x - forestTrailX(chassisBody.position.z)) < 10;
-    if (nearTrail) {
-      FOREST_STAGES.slice(0, -1).forEach((stage, index) => {
-        if (chassisBody.position.z > stage.z + 1) {
-          state.checkpointStageIndex = Math.max(state.checkpointStageIndex, index);
-        }
-      });
-      if (chassisBody.position.z > FOREST_STAGES[19].z + 2 && !state.finished) {
-        state.finished = true;
-        showToast('Stage 20 selesai! Finish.');
+  if (Math.abs(chassisBody.position.x - activeMap.routeX(chassisBody.position.z)) < 10) {
+    activeMap.stages.slice(0, -1).forEach((stage, index) => {
+      if (chassisBody.position.z > stage.z + 1) {
+        state.checkpointStageIndex = Math.max(state.checkpointStageIndex, index);
       }
+    });
+    if (chassisBody.position.z > activeMap.finishZ + 2 && !state.finished) {
+      state.finished = true;
+      showToast(`Stage ${activeMap.stageCount} selesai! Finish.`);
     }
   }
 
@@ -393,7 +392,7 @@ const surfaceGrip = inWater
         z: chassisBody.quaternion.z,
         w: chassisBody.quaternion.w,
       },
-      stage: activeMap.id === 'forest' ? getForestStageNumber(chassisBody.position.z) : 1,
+      stage: getStageNumber(activeMap, chassisBody.position.z),
       resets: state.resetCount,
       damageEvents: state.damageEvents,
       finished: state.finished,

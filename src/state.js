@@ -34,6 +34,7 @@ export const state = {
   tirePsi: [32, 32, 32, 32],
   checkpointStageIndex: -1,
   resetCount: 0,
+  parked: false,
   damageEvents: 0,
   engineDamageActive: false,
   finished: false,
