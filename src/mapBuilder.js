@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
+import { createVillage } from './village.js';
 import { state } from './state.js';
 import { AVAILABLE_MAPS, getTrailOffset } from './maps.js';
 import { camera, hemiLight, renderer, scene, sun } from './scene.js';
@@ -293,6 +294,16 @@ export function isInRestArea(x, z) {
   return Math.hypot(x - activeMap.routeX(restZ), z - restZ) < REST_AREA_RADIUS;
 }
 
+/** Deep mud across the whole lane, or null */
+export function getMudTrap(x, z) {
+  const trap = activeMap.mudTraps?.find(({ from, to }) => z > from && z < to);
+  return trap && Math.abs(getTrailOffset(activeMap, x, z)) < 5.5 ? trap : null;
+}
+
+export function isOnSlickRock(z) {
+  return Boolean(activeMap.rockSections?.some(({ from, to }) => z > from && z < to));
+}
+
 export function isOnMud(x, z, margin = 1) {
   if (activeMap.mudZones.some((zone) => Math.hypot(x - zone.x, z - zone.z) < zone.r * margin)) return true;
   return (activeMap.mudSections || []).some(
@@ -571,6 +582,8 @@ export function buildMap(mapId) {
     const shoulderColor = new THREE.Color(activeMap.trailEdgeColor);
     const rutColor = new THREE.Color(activeMap.id === 'desert' ? 0x795b3b : 0x33271d);
     const mudColor = new THREE.Color(activeMap.trailColor);
+    const stoneColor = new THREE.Color(0x7d7a74);
+    const wetStoneColor = new THREE.Color(0x4f4e4b);
 
     for (let row = 0; row < routeSamples; row++) {
       const z = activeMap.routeSamples ? 5 + row * 0.5 : 5 + row;
@@ -588,8 +601,10 @@ export function buildMap(mapId) {
         const worldZ = z + normalZ * offset;
         routePositions.push(x, getTerrainHeight(x, worldZ) + 0.075, worldZ);
         routeUvs.push(x / 6, worldZ / 6);
-        const color =
-          edgeIndex === 0 || edgeIndex === crossOffsets.length - 1
+        const onStone = activeMap.rockSections && isOnSlickRock(z);
+        const color = onStone
+          ? (row + edgeIndex) % 3 === 0 ? wetStoneColor : stoneColor
+          : edgeIndex === 0 || edgeIndex === crossOffsets.length - 1
             ? shoulderColor
             : edgeIndex === 2 || edgeIndex === 5
               ? rutColor
@@ -624,14 +639,28 @@ export function buildMap(mapId) {
   }
 
   // Wet, glossy mud over the slippery parts of the trail
-  if (activeMap.mudSections) {
+  if (activeMap.mudSections || activeMap.mudTraps) {
+    const deepMud = new THREE.MeshPhysicalMaterial({
+      color: 0x24150a,
+      roughness: 0.3,
+      clearcoat: 0.45,
+      clearcoatRoughness: 0.25,
+      envMapIntensity: 0.4,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+    });
     const wetMud = new THREE.MeshPhysicalMaterial({
-      color: 0x3a2717, roughness: 0.38, clearcoat: 0.7, clearcoatRoughness: 0.22,
+      color: 0x3a2717, roughness: 0.6, clearcoat: 0.3, clearcoatRoughness: 0.45,
       transparent: true, opacity: 0.86, side: THREE.DoubleSide,
       polygonOffset: true, polygonOffsetFactor: -2,
     });
     const lanes = [-1, -0.6, -0.2, 0.2, 0.6, 1];
-    for (const { from, to } of activeMap.mudSections) {
+    const pools = [
+      ...(activeMap.mudSections || []),
+      ...(activeMap.mudTraps || []).map((trap) => ({ ...trap, deep: true })),
+    ];
+    for (const { from, to, deep } of pools) {
       const positions = [];
       const indices = [];
       const rows = Math.ceil((to - from) * 2);
@@ -640,11 +669,11 @@ export function buildMap(mapId) {
         const slope = activeMap.routeX(z + 0.5) - activeMap.routeX(z - 0.5);
         const stretch = Math.hypot(1, slope);
         const taper = 0.35 + 0.65 * Math.sin((row / rows) * Math.PI) ** 0.5;
-        const width = Math.min(3.6, activeMap.halfWidth(z)) * taper * (0.92 + 0.08 * Math.sin(z * 2.1));
+        const width = Math.min(3.6, activeMap.halfWidth?.(z) ?? 3.6) * taper * (0.92 + 0.08 * Math.sin(z * 2.1));
         for (const lane of lanes) {
           const x = activeMap.routeX(z) + (lane * width) / stretch;
           const laneZ = z - (lane * width * slope) / stretch;
-          positions.push(x, getTerrainHeight(x, laneZ) + 0.1, laneZ);
+          positions.push(x, getTerrainHeight(x, laneZ) + (deep ? 0.17 : 0.1), laneZ);
         }
         if (row === 0) continue;
         for (let lane = 0; lane < lanes.length - 1; lane++) {
@@ -657,7 +686,7 @@ export function buildMap(mapId) {
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
       geometry.setIndex(indices);
       geometry.computeVertexNormals();
-      const mesh = new THREE.Mesh(geometry, wetMud);
+      const mesh = new THREE.Mesh(geometry, deep ? deepMud : wetMud);
       mesh.receiveShadow = true;
       mapGroup.add(mesh);
     }
@@ -1058,6 +1087,7 @@ export function buildMap(mapId) {
     for (const debrisZ of activeMap.debrisZ) {
       for (let obstacleIndex = 0; obstacleIndex < 7; obstacleIndex++) {
         const z = debrisZ - 3.6 + obstacleIndex * 1.15;
+        if (activeMap.mudTraps?.some(({ from, to }) => z > from - 1.5 && z < to + 1.5)) continue;
         const side = (rand() - 0.5) * 5.2;
         const heading = Math.atan2(routeX(z + 0.2) - routeX(z - 0.2), 0.4);
         const x = routeX(z) + Math.cos(heading) * side;
@@ -1174,6 +1204,59 @@ export function buildMap(mapId) {
     target.push({ matrix: treeDummy.matrix.clone(), color: new THREE.Color(colorHex) });
   };
 
+  const houses = [];
+  for (const village of activeMap.villages || []) {
+    const { meshes, houses: added } = createVillage(village, {
+      rand,
+      place: (z, side, gap) => {
+        const slope = activeMap.routeX(z + 0.5) - activeMap.routeX(z - 0.5);
+        const stretch = Math.hypot(1, slope);
+        const offset = side * ((activeMap.halfWidth?.(z) ?? 4.2) + gap);
+        return {
+          x: activeMap.routeX(z) + offset / stretch,
+          z: z - (offset * slope) / stretch,
+          heading: Math.atan(slope),
+          heightAt: getTerrainHeight,
+        };
+      },
+    });
+    mapGroup.add(...meshes);
+    houses.push(...added);
+  }
+  for (const { x, y, z, heading, half } of houses) {
+    const body = new CANNON.Body({ mass: 0, material: groundMat });
+    body.addShape(new CANNON.Box(new CANNON.Vec3(...half)));
+    body.position.set(x, y, z);
+    body.quaternion.setFromEuler(0, heading, 0);
+    addSceneryBody(body);
+  }
+  const nearHouse = (x, z, gap) => houses.some((house) => Math.hypot(x - house.x, z - house.z) < gap);
+
+  // Rocks under alternating wheels keep the car rocking on the climbs
+  for (const { from, to } of activeMap.rockSections || []) {
+    const slabMat = new THREE.MeshStandardMaterial({ color: 0x8a857b, roughness: 0.55, flatShading: true });
+    let side = 1;
+    for (let z = from + 3; z < to - 2; z += 1.7) {
+      side = -side;
+      const slope = activeMap.routeX(z + 0.5) - activeMap.routeX(z - 0.5);
+      const stretch = Math.hypot(1, slope);
+      const offset = side * (0.78 + rand() * 0.25);
+      const x = activeMap.routeX(z) + offset / stretch;
+      const rockZ = z - (offset * slope) / stretch;
+      const radius = 0.5 + rand() * 0.15;
+      const y = getTerrainHeight(x, rockZ) - radius + 0.16 + rand() * 0.12;
+      const slab = new THREE.Mesh(new THREE.IcosahedronGeometry(radius * 1.04, 1), slabMat);
+      slab.position.set(x, y, rockZ);
+      slab.rotation.set(rand() * 3, rand() * 3, 0);
+      slab.receiveShadow = true;
+      mapGroup.add(slab);
+      const slabBody = new CANNON.Body({ mass: 0, material: groundMat });
+      slabBody.addShape(new CANNON.Sphere(radius));
+      slabBody.position.set(x, y, rockZ);
+      addSceneryBody(slabBody);
+    }
+  }
+
   for (let i = 0; i < activeMap.treeCount; i++) {
     const courseLength = activeMap.id === 'forest' ? 150 : activeMap.id === 'rocky' ? 82 : 78;
     const spread = activeMap.id === 'forest' ? 100 : activeMap.id === 'rocky' ? 76 : 88;
@@ -1202,7 +1285,7 @@ export function buildMap(mapId) {
     const scale = 0.85 + rand() * 0.6;
     const ty = getTerrainHeight(tx, tz);
     const tree = { x: tx, y: ty, z: tz, scale, yaw: rand() * Math.PI * 2 };
-    if (nearRestArea(tx, tz)) continue;
+    if (nearRestArea(tx, tz) || nearHouse(tx, tz, 5.5)) continue;
     const trunkTint = i % 3 === 0 ? 0x60462e : i % 3 === 1 ? 0x4e3827 : 0x705238;
     addTreeInstance(treeTrunks, tree, 2.1, 1, trunkTint);
     if (activeMap.technical) {
@@ -1320,10 +1403,12 @@ export function buildMap(mapId) {
       rz = ((rz - 5) / 78) * activeMap.finishZ + 8;
       rx = xBesideTrail(Math.sign(rx) * (activeMap.halfWidth(rz) + 1.2 + Math.abs(rx) / 4), rz);
     }
-    if (Math.hypot(rx - state.baseCamp.x, rz - state.baseCamp.z) < 11) continue;
+    if (Math.hypot(rx - state.baseCamp.x, rz - state.baseCamp.z) < 11 || nearHouse(rx, rz, 4)) continue;
     if (activeMap.id === 'forest' && Math.abs(rx - activeMap.routeX(rz)) < 5.5) continue;
 
-const rr = (activeMap.id === 'rocky' ? 0.42 : 0.32) + rand() * 0.38;
+    // Rocks in the lane must fit under the car
+    const largest = Math.abs(rx - activeMap.routeX(rz)) < 3 ? 0.48 : 1;
+    const rr = Math.min(largest, (activeMap.id === 'rocky' ? 0.42 : 0.32) + rand() * 0.38);
     const ry = getTerrainHeight(rx, rz);
     const mesh = new THREE.Mesh(
       new THREE.DodecahedronGeometry(rr, 0),

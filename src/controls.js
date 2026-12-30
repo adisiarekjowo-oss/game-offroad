@@ -7,6 +7,7 @@ import { chassisBody, world } from './physics.js';
 import { activeMap, buildMap, getTerrainHeight, trees } from './mapBuilder.js';
 import {
   chassisMesh,
+  NAME_TAG_HEIGHT,
   createPlayerNameTag,
   headLightLeft,
   headLightRight,
@@ -18,6 +19,7 @@ import { WEATHER_PRESETS, applyWeatherPreset } from './effects.js';
 import { createAnalogGaugesUI, hideResults, showToast, updateHUD } from './hud.js';
 import { connectMultiplayer, otherPlayers } from './multiplayer.js';
 import { enterFullscreen, setupTouchControls } from './touch.js';
+import { resetHazards } from './hazards.js';
 
 // The Docker build serves the game and the server from one address
 const DEFAULT_SERVER_URL = import.meta.env.VITE_SAME_ORIGIN
@@ -360,6 +362,7 @@ function returnToMenu() {
 
 function startGame(badge) {
   resetRun();
+  resetHazards();
   state.started = true;
   if (state.mode === 'solo') state.raceStartedAt = Date.now();
   document.getElementById('menu-overlay')?.classList.add('hidden');
@@ -377,9 +380,9 @@ function startGame(badge) {
   }
   if (state.mode === 'mp') {
     if (state.playerNameTag) scene.remove(state.playerNameTag);
-    state.playerNameTag = createPlayerNameTag(state.playerName, '#facc15');
+    state.playerNameTag = createPlayerNameTag(state.playerName);
     scene.add(state.playerNameTag);
-    state.playerNameTag.position.set(chassisBody.position.x, chassisBody.position.y + 3.4, chassisBody.position.z);
+    state.playerNameTag.position.set(chassisBody.position.x, chassisBody.position.y + NAME_TAG_HEIGHT, chassisBody.position.z);
     if (Date.now() < state.raceStartedAt) {
       showToast(`Berkumpul di Stage 1. Start dalam ${Math.ceil((state.raceStartedAt - Date.now()) / 1000)} detik.`, 6000);
     }

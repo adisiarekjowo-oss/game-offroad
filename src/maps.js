@@ -225,6 +225,9 @@ const EXTREME_LEDGES = [
   { from: 165, to: 197, dropSide: 0, halfWidth: 1.2 },
   { from: 257, to: 301, dropSide: -1, halfWidth: 1.15, tilt: 0.12 },
   { from: 380, to: 414, dropSide: 1, halfWidth: 1.1 },
+  { from: 433, to: 471, dropSide: 1, halfWidth: 2.1 },
+  { from: 475, to: 540, dropSide: -1, halfWidth: 1.8, tilt: 0.05 },
+  { from: 544, to: 569, dropSide: 0, halfWidth: 1.9 },
 ];
 const EXTREME_BRIDGES = [
   { z: 312, length: 10, width: 3.6 },
@@ -235,18 +238,32 @@ const EXTREME_MOGULS = [
   { from: 133, to: 159 },
   { from: 343, to: 372 },
 ];
-const EXTREME_ROCK_STEPS = [345, 351, 357, 363, 369];
+const EXTREME_ROCK_STEPS = [345, 351, 357, 363, 369, 440, 447, 454, 461];
+// Slick stone that leans from side to side; too much speed rolls the car
+const EXTREME_ROCKS = [
+  { from: 343, to: 372, tilt: 0.26, period: 15 },
+  { from: 436, to: 468, tilt: 0.34, period: 17 },
+];
+// Deep mud where wheels spin and the car barely moves
+const EXTREME_TRAPS = [
+  { from: 55, to: 61 },
+  { from: 146, to: 152 },
+  { from: 477, to: 483 },
+  { from: 510, to: 517 },
+];
 const EXTREME_REST_Z = 209;
 const EXTREME_CLIMB = [
   [5, 0], [20, 0.5], [48, 12], [56, 13], [84, 16], [128, 21], [134, 21], [158, 19], [164, 20],
   [196, 26], [201, 27], [217, 27], [223, 26.5], [252, 15], [258, 15], [300, 20], [306, 20.5],
-  [318, 22], [324, 23.5], [336, 25], [342, 25.5], [372, 36], [378, 36.5], [412, 41], [420, 40], [450, 40],
+  [318, 22], [324, 23.5], [336, 25], [342, 25.5], [372, 36], [378, 36.5], [412, 41], [420, 40], [433, 40], [470, 57], [476, 57], [540, 51], [546, 50.5], [568, 38], [576, 37.5], [640, 37.5],
 ];
 
 function extremeTrailX(z) {
-  const along = Math.max(5, Math.min(430, z)) - 5;
+  const along = Math.max(5, Math.min(590, z)) - 5;
+  const calm = 1 - 0.8 * smooth01((z - 432) / 46);
+  const switchbacks = 4 * smooth01((z - 474) / 18) * smooth01((548 - z) / 22) * Math.sin((z - 474) * 0.165);
   const sweep = 16 * Math.sin((along * Math.PI * 2) / 150) + 4.5 * Math.sin((along * Math.PI * 2) / 62 + 1);
-  return smooth01(along / 25) * sweep;
+  return smooth01(along / 25) * sweep * calm + switchbacks;
 }
 
 function extremeClimb(z) {
@@ -294,13 +311,22 @@ function extremeTerrainHeight(x, z) {
     (sum, { from, to }) => sum + 0.17 * smooth01((z - from) / 3) * smooth01((to - z) / 3) * Math.sin(z * 1.25 + side * 1.3),
     0
   );
-  const bumps = 0.06 * Math.sin(z * 1.1) + 0.04 * Math.sin(z * 2.3 + x) + moguls;
+  const rockLean = EXTREME_ROCKS.reduce(
+    (sum, { from, to, tilt, period }) =>
+      sum + tilt * smooth01((z - from) / 4) * smooth01((to - z) / 4) * Math.sin(((z - from) * 2 * Math.PI) / period),
+    0
+  );
+  const trapDip = EXTREME_TRAPS.reduce(
+    (sum, { from, to }) => sum + 0.22 * smooth01((z - from) / 1.5) * smooth01((to - z) / 1.5),
+    0
+  );
+  const bumps = 0.06 * Math.sin(z * 1.1) + 0.04 * Math.sin(z * 2.3 + x) + moguls + rockLean * Math.max(-halfWidth, Math.min(halfWidth, side)) - trapDip;
   const gorge = EXTREME_BRIDGES.reduce(
     (sum, bridge) => sum + 13 * Math.exp(-Math.pow((z - bridge.z) / (bridge.length * 0.375), 4)),
     0
   );
   // Hills close off both ends of the corridor
-  const endHills = 8 * smooth01((z - 427) / 5) + 7 * smooth01((-8 - z) / 6);
+  const endHills = 8 * smooth01((z - 586) / 5) + 7 * smooth01((-8 - z) / 6);
   return extremeClimb(z) + bench + lean + THREE.MathUtils.lerp(bank, cliff, amount) + bumps - gorge + endHills;
 }
 
@@ -317,7 +343,12 @@ const EXTREME_STAGES = toStages([
   [305, 'Dua jembatan'],
   [340, 'Undakan terjal'],
   [378, 'Tebing terakhir'],
-  [419, 'Finish'],
+  [420, 'Kampung atas'],
+  [433, 'Tanjakan batu miring'],
+  [473, 'Kelokan lumpur'],
+  [506, 'Jebakan jurang'],
+  [543, 'Turunan maut'],
+  [577, 'Finish'],
 ]);
 
 /** Signed distance from the trail center, measured across the trail */
@@ -325,9 +356,23 @@ export function getTrailOffset(map, x, z) {
   return (x - map.routeX(z)) / Math.hypot(1, (map.routeX(z + 0.5) - map.routeX(z - 0.5)));
 }
 
+// Hazards stay clear of the respawn points, 3 m before each stage
 export const AVAILABLE_MAPS = [
   {
     id: 'extreme',
+    hazards: [
+      { type: 'crates', z: 24 },
+      { type: 'barrels', z: 44, side: -1 },
+      { type: 'log', z: 65 },
+      { type: 'log', z: 76 },
+      { type: 'wreck', z: 136, side: 1 },
+      { type: 'log', z: 142 },
+      { type: 'barrels', z: 155, side: 1 },
+      { type: 'wreck', z: 226, side: -1 },
+      { type: 'log', z: 240 },
+      { type: 'crates', z: 328 },
+      { type: 'crates', z: 424 },
+    ],
     label: 'E — Jalur Ekstrem (Lumpur, Tebing, Jurang)',
     skyColor: 0xa9bfc4,
     fogDensity: 0.02,
@@ -336,19 +381,19 @@ export const AVAILABLE_MAPS = [
     groundColorLow: 0x3c5234,
     groundColorMid: 0x4a5338,
     groundColorHigh: 0x6a665b,
-    treeCount: 3000,
+    treeCount: 4000,
     rockCount: 130,
-    grassCount: 8000,
+    grassCount: 10500,
     grassColor: 0x6f8a52,
     grassHeight: 0.7,
     routeX: extremeTrailX,
     stages: EXTREME_STAGES,
-    stageCount: 12,
-    finishZ: 419,
+    stageCount: 17,
+    finishZ: 577,
     sizeX: 160,
-    sizeZ: 464,
-    zMax: 440,
-    fuelUse: 0.5,
+    sizeZ: 624,
+    zMax: 600,
+    fuelUse: 0.34,
     bridges: EXTREME_BRIDGES,
     restArea: { z: EXTREME_REST_Z, side: 1 },
     halfWidth: extremeHalfWidth,
@@ -357,19 +402,32 @@ export const AVAILABLE_MAPS = [
     trailHeight: extremeClimb,
     corridor: 30,
     drawDistance: 150,
-    routeSamples: 851,
+    routeSamples: 1171,
     technical: true,
     debrisZ: [58, 65, 72, 79, 348],
     debrisScale: 1.5,
     logHeight: 0.04,
     mudSections: [
-      { from: 20, to: 49 },
-      { from: 99, to: 113 },
-      { from: 133, to: 159 },
-      { from: 176, to: 186 },
-      { from: 224, to: 253 },
-      { from: 269, to: 284 },
-      { from: 389, to: 404 },
+      { from: 19, to: 49 },
+      { from: 52, to: 72 },
+      { from: 92, to: 126 },
+      { from: 132, to: 161 },
+      { from: 168, to: 194 },
+      { from: 223, to: 254 },
+      { from: 260, to: 298 },
+      { from: 384, to: 411 },
+      { from: 474, to: 541 },
+      { from: 545, to: 567 },
+    ],
+    mudTraps: EXTREME_TRAPS,
+    rockSections: EXTREME_ROCKS,
+    villages: [
+      { from: 9, to: 18, side: 1 },
+      { from: 9, to: 18, side: -1 },
+      { from: 201, to: 217, side: -1 },
+      { from: 418, to: 429, side: 1 },
+      { from: 418, to: 429, side: -1 },
+      { from: 574, to: 584, side: 1 },
     ],
     surfaceType: 'grass',
     routeSurfaceType: 'mud',
@@ -384,6 +442,17 @@ export const AVAILABLE_MAPS = [
   },
   {
     id: 'forest',
+    fuelUse: 0.75,
+    villages: [{ from: 84, to: 96, side: 1 }],
+    mudTraps: [{ from: 47, to: 50.5 }, { from: 105, to: 108.5 }],
+    hazards: [
+      { type: 'crates', z: 33 },
+      { type: 'log', z: 40 },
+      { type: 'barrels', z: 62.5, side: 1 },
+      { type: 'crates', z: 70 },
+      { type: 'log', z: 114 },
+      { type: 'barrels', z: 129, side: -1 },
+    ],
     label: 'D — Pyengana Jeep Track',
     skyColor: 0x9bc4e2,
     fogDensity: 0.008,
@@ -427,6 +496,12 @@ export const AVAILABLE_MAPS = [
   },
   {
     id: 'rocky',
+    villages: [{ from: 40, to: 52, side: -1 }],
+    hazards: [
+      { type: 'log', z: 28 },
+      { type: 'barrels', z: 59, side: -1 },
+      { type: 'log', z: 68 },
+    ],
     label: 'A — Rubicon Trail (Granit)',
     skyColor: 0xc2b29f,
     fogDensity: 0.009,
@@ -458,6 +533,13 @@ export const AVAILABLE_MAPS = [
   },
   {
     id: 'desert',
+    villages: [{ from: 54, to: 66, side: -1 }],
+    hazards: [
+      { type: 'crates', z: 22 },
+      { type: 'barrels', z: 31, side: -1 },
+      { type: 'log', z: 40 },
+      { type: 'wreck', z: 69, side: -1 },
+    ],
     label: 'B — Munja Track (Sungai Dangkal)',
     skyColor: 0xf6d4a4,
     fogDensity: 0.006,
@@ -490,6 +572,11 @@ export const AVAILABLE_MAPS = [
   },
   {
     id: 'swamp',
+    villages: [{ from: 40, to: 49, side: -1 }],
+    hazards: [
+      { type: 'crates', z: 22 },
+      { type: 'log', z: 75 },
+    ],
     label: 'C — Billy Goat Bluff (Tebing Curam)',
     skyColor: 0x6f827c,
     fogDensity: 0.014,

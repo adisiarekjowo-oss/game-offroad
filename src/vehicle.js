@@ -23,30 +23,29 @@ export function createFallbackTruckMesh(colorHex = 0xd97706) {
   return group;
 }
 
-export function createPlayerNameTag(name, color = '#f8fafc') {
+/** Small white name above a car */
+export function createPlayerNameTag(name) {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
-  canvas.height = 128;
+  canvas.height = 64;
   const context = canvas.getContext('2d');
-  context.fillStyle = 'rgba(10, 15, 13, 0.78)';
-  context.beginPath();
-  context.roundRect(8, 8, 496, 112, 28);
-  context.fill();
-  context.strokeStyle = color;
-  context.lineWidth = 6;
-  context.stroke();
-  context.fillStyle = color;
-  context.font = 'bold 54px Segoe UI, sans-serif';
+  context.font = '600 40px Segoe UI, sans-serif';
   context.textAlign = 'center';
   context.textBaseline = 'middle';
-  context.fillText(String(name || 'Driver').slice(0, 16), 256, 65, 460);
+  // A soft shadow keeps white text readable against the sky and snow
+  context.shadowColor = 'rgba(0, 0, 0, 0.85)';
+  context.shadowBlur = 6;
+  context.fillStyle = '#ffffff';
+  context.fillText(String(name || 'Driver').slice(0, 16), 256, 32, 500);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false }));
-  sprite.scale.set(3.2, 0.8, 1);
+  sprite.scale.set(3.4, 0.425, 1);
   sprite.renderOrder = 20;
   return sprite;
 }
+
+export const NAME_TAG_HEIGHT = 2.3;
 
 export const chassisMesh = new THREE.Group();
 export const modelHolder = createFallbackTruckMesh(0xd97706);
@@ -237,6 +236,7 @@ export function loadCarModel(fileName) {
 
           vehicle.wheelInfos[i].chassisConnectionPointLocal.set(localPos.x, 0.0, localPos.z);
           vehicle.wheelInfos[i].radius = radius;
+          vehicle.wheelInfos[i].fitRadius = radius;
           vehicle.wheelInfos[i].suspensionRestLength = suspension;
 
           const pivot = new THREE.Group();
@@ -257,6 +257,7 @@ export function loadCarModel(fileName) {
 
         for (let i = 0; i < 4; i++) {
           vehicle.wheelInfos[i].radius = 0.45;
+          vehicle.wheelInfos[i].fitRadius = 0.45;
           vehicle.wheelInfos[i].suspensionRestLength = 0.28;
         }
         wheelMeshes.forEach((wm) => (wm.visible = true));

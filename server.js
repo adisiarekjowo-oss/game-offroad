@@ -7,6 +7,9 @@ const PORT = Number(process.env.PORT) || 3001;
 const MAX_PLAYERS = 10;
 const BROADCAST_INTERVAL_MS = 50;
 const EMPTY_ROOM_GRACE_MS = 60000;
+const BUMP_INTERVAL_MS = 400;
+const BUMP_RANGE = 9;
+const MAX_BUMP_SPEED = 7;
 const VALID_WEATHER = new Set(
   ['clear', 'hot', 'rain', 'storm', 'snow'].flatMap((kind) => ['day', 'evening', 'night'].map((time) => `${kind}-${time}`))
 );
@@ -159,6 +162,19 @@ io.on('connection', (socket) => {
     }
     player.updatedAt = Date.now();
     room.dirty = true;
+  });
+
+  socket.on('bump', ({ targetId, x, z } = {}) => {
+    const room = rooms.get(socket.data.roomCode);
+    const player = room?.players.get(socket.id);
+    const target = room?.players.get(targetId);
+    if (!player || !target || targetId === socket.id || !Number.isFinite(x) || !Number.isFinite(z)) return;
+    const now = Date.now();
+    if (now - (socket.data.lastBump || 0) < BUMP_INTERVAL_MS) return;
+    if (Math.hypot(player.pos.x - target.pos.x, player.pos.z - target.pos.z) > BUMP_RANGE) return;
+    socket.data.lastBump = now;
+    const scale = Math.min(1, MAX_BUMP_SPEED / (Math.hypot(x, z) || 1));
+    io.to(targetId).emit('bump', { from: socket.id, x: x * scale, z: z * scale });
   });
 
   socket.on('setWeather', (weather) => {

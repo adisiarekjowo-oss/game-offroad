@@ -109,3 +109,30 @@ canvas.addEventListener('pointermove', (event) => {
   drag.x = event.clientX;
   drag.y = event.clientY;
 });
+
+let shake = 0;
+const steadyPosition = new THREE.Vector3();
+const steadyRotation = new THREE.Quaternion();
+
+export function addShake(amount) {
+  shake = Math.min(1.2, Math.max(shake, amount));
+}
+
+/** Draws the frame; crash shake is undone afterwards so it can't move the camera for good */
+export function renderFrame(dt) {
+  shake = Math.max(0, shake - dt * 1.8);
+  if (shake === 0) {
+    renderer.render(scene, camera);
+    return;
+  }
+  steadyPosition.copy(camera.position);
+  steadyRotation.copy(camera.quaternion);
+  const strength = shake * shake * (cockpitView ? 0.35 : 1);
+  const jitter = () => (Math.random() - 0.5) * strength;
+  camera.position.set(steadyPosition.x + jitter() * 0.35, steadyPosition.y + jitter() * 0.35, steadyPosition.z + jitter() * 0.35);
+  camera.rotateZ(jitter() * 0.09);
+  camera.rotateX(jitter() * 0.05);
+  renderer.render(scene, camera);
+  camera.position.copy(steadyPosition);
+  camera.quaternion.copy(steadyRotation);
+}

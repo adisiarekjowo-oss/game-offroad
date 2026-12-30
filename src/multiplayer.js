@@ -4,10 +4,11 @@ import { io } from 'socket.io-client';
 import { AVAILABLE_CARS, state } from './state.js';
 import { clamp01 } from './maps.js';
 import { scene } from './scene.js';
-import { chassisBody, truckMat, world } from './physics.js';
+import { LOOSE_GROUP, chassisBody, truckMat, world } from './physics.js';
 import { activeMap, buildMap, getTerrainHeight } from './mapBuilder.js';
 import {
   createFallbackTruckMesh,
+  NAME_TAG_HEIGHT,
   createPlayerNameTag,
   createRemoteCar,
   loadCarTemplate,
@@ -15,10 +16,12 @@ import {
 import { applyWeatherPreset } from './effects.js';
 import { renderResults, showToast, updateHUD } from './hud.js';
 import { isCleanRun, rankPlayers } from './score.js';
+import { showImpact } from './crash.js';
 
 export const otherPlayers = new Map();
 const REMOTE_RENDER_DELAY = 150;
 const REMOTE_SNAP_DISTANCE = 12;
+const BUMP_COOLDOWN = 500;
 let serverClockOffset = Infinity;
 
 export function connectMultiplayer(url, name, { weather, startGame, returnToMenu }) {
@@ -131,6 +134,38 @@ export function connectMultiplayer(url, name, { weather, startGame, returnToMenu
   });
 
   socket.on('roomState', handleRoomState);
+  socket.on('bump', ({ from, x, z }) => {
+    const other = otherPlayers.get(from);
+    if (!other || performance.now() < other.bumpUntil) return;
+    other.bumpUntil = performance.now() + BUMP_COOLDOWN;
+    shoveOwnCar(x, z);
+    const point = other.mesh.position.clone().lerp(chassisBody.position, 0.5);
+    showImpact(point, 2 + Math.hypot(x, z));
+    showToast(`Ditabrak ${other.name}!`);
+  });
+}
+
+function shoveOwnCar(x, z) {
+  const speed = Math.hypot(x, z);
+  chassisBody.velocity.x += x;
+  chassisBody.velocity.y += Math.min(1.4, speed * 0.3);
+  chassisBody.velocity.z += z;
+  chassisBody.angularVelocity.y += (Math.random() < 0.5 ? -1 : 1) * Math.min(1.5, speed * 0.3);
+}
+
+/** Bounces both cars apart after a hit; returns false when the body is not another player */
+export function hitOtherCar(body, impact) {
+  const entry = [...otherPlayers].find(([, player]) => player.body === body);
+  if (!entry) return false;
+  const [id, player] = entry;
+  if (impact < 0.8 || performance.now() < player.bumpUntil) return true;
+  player.bumpUntil = performance.now() + BUMP_COOLDOWN;
+  const away = new THREE.Vector3().copy(chassisBody.position).sub(body.position).setY(0).normalize();
+  const recoil = 0.5 + impact * 0.35;
+  const push = 0.8 + impact * 0.85;
+  shoveOwnCar(away.x * recoil, away.z * recoil);
+  state.socket?.emit('bump', { targetId: id, x: -away.x * push, z: -away.z * push });
+  return true;
 }
 
 function addRemoteSample(player, data) {
@@ -165,9 +200,15 @@ export function updateRemotePlayers() {
 
     body.position.copy(mesh.position);
     body.quaternion.copy(mesh.quaternion);
+    body.velocity.setZero();
+    if (to && from.pos.distanceTo(to.pos) < REMOTE_SNAP_DISTANCE) {
+      // Contacts need a real speed, or a moving car feels like a wall
+      const perSecond = 1000 / Math.max(20, to.time - from.time);
+      body.velocity.copy(to.pos.clone().sub(from.pos).multiplyScalar(perSecond));
+    }
     body.aabbNeedsUpdate = true;
     nameTag.position.copy(mesh.position);
-    nameTag.position.y += 3.4;
+    nameTag.position.y += NAME_TAG_HEIGHT;
 
     const travel = mesh.position.clone().sub(previous);
     if (travel.length() < REMOTE_SNAP_DISTANCE) {
@@ -185,12 +226,12 @@ function syncRemotePlayers(players) {
     if (!otherPlayers.has(id)) {
       const mesh = createFallbackTruckMesh(colors[index % colors.length]);
       scene.add(mesh);
-      const body = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, material: truckMat });
+      const body = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, material: truckMat, collisionFilterGroup: LOOSE_GROUP });
       body.addShape(new CANNON.Box(new CANNON.Vec3(0.95, 0.35, 2.0)), new CANNON.Vec3(0, 0.28, 0));
       world.addBody(body);
-      const nameTag = createPlayerNameTag(data.name, '#ffffff');
+      const nameTag = createPlayerNameTag(data.name);
       scene.add(nameTag);
-      const added = { mesh, body, nameTag, name: data.name, wheels: [], samples: [] };
+      const added = { mesh, body, nameTag, name: data.name, wheels: [], samples: [], bumpUntil: 0 };
       otherPlayers.set(id, added);
 
       const carMeta = AVAILABLE_CARS.find((car) => car.file === data.car);

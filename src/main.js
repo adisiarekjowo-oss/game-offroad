@@ -8,12 +8,13 @@ import {
   smooth01,
 } from './maps.js';
 import { updateEngineAudio } from './audio.js';
-import { camera, cockpitView, controls, renderer, scene, updateCockpitCamera, updateSunShadow } from './scene.js';
+import { camera, cockpitView, controls, renderFrame, updateCockpitCamera, updateSunShadow } from './scene.js';
 import { chassisBody, vehicle, world } from './physics.js';
-import { activeMap, buildMap, getTerrainHeight, getTrailHeight, isInRestArea, isOnMud, streamScenery } from './mapBuilder.js';
+import { activeMap, buildMap, getTerrainHeight, getMudTrap, getTrailHeight, isInRestArea, isOnMud, isOnSlickRock, streamScenery } from './mapBuilder.js';
 import {
   chassisMesh,
   loadCarModel,
+  NAME_TAG_HEIGHT,
   modelHolder,
   syncCar,
   syncWheels,
@@ -32,9 +33,11 @@ import {
   updateWeatherEffects,
 } from './effects.js';
 import { showResults, showToast, updateHUD } from './hud.js';
-import { updateRemotePlayers } from './multiplayer.js';
+import { hitOtherCar, updateRemotePlayers } from './multiplayer.js';
 import { injectModMenuInStartScreen, resetToPreviousStage } from './controls.js';
 import { updateTouchControls } from './touch.js';
+import { updateHazards } from './hazards.js';
+import { showImpact, updateCrashEffects } from './crash.js';
 
 const RUT_SPACING = 0.7;
 let rutDistance = 0;
@@ -50,23 +53,32 @@ const prevChassisPos = new THREE.Vector3();
 let netTimer = 0;
 
 const CRASH_SPEED = 5;
+const EFFECT_SPEED = 1.4;
 let crashCooldown = 0;
+let effectCooldown = 0;
 let troubleTime = 0;
 let wasInRestArea = false;
 
-chassisBody.addEventListener('collide', ({ contact }) => {
-  if (!state.started || state.finished || crashCooldown > 0 || state.terrainRecoveryCooldown > 0) return;
+chassisBody.addEventListener('collide', ({ body, contact }) => {
+  if (!state.started || state.terrainRecoveryCooldown > 0) return;
   const impact = Math.abs(contact.getImpactVelocityAlongNormal());
-  if (impact < CRASH_SPEED) return;
+  const point = contact.bi === chassisBody ? contact.ri : contact.rj;
+  if (impact > EFFECT_SPEED && effectCooldown === 0) {
+    effectCooldown = 0.12;
+    showImpact(new THREE.Vector3().copy(chassisBody.position).add(point), body.light ? impact * 0.6 : impact);
+  }
+  // Ramming other players shoves them, but never costs anyone a clean run
+  if (hitOtherCar(body, impact) || body.light) return;
+  if (state.finished || crashCooldown > 0 || impact < CRASH_SPEED) return;
   crashCooldown = 1.5;
   state.damageEvents += 1;
-  state.engineHealth = Math.max(0, state.engineHealth - 8 - (impact - CRASH_SPEED) * 7);
+  state.engineHealth = Math.max(0, state.engineHealth - Math.min(18, 8 + (impact - CRASH_SPEED) * 7));
   showToast('Benturan keras! Mesin rusak.');
 });
 
 // Radians the tail and nose wander at full slip
-const TAIL_SLIDE = 0.46;
-const NOSE_SLIDE = 0.2;
+const TAIL_SLIDE = 0.56;
+const NOSE_SLIDE = 0.24;
 const WHEELSPIN_SPEED = 14;
 let mudSlip = 0;
 let slipClock = 0;
@@ -89,6 +101,45 @@ function updateMudSlip(dt, inMud) {
     slipHintTime = 30;
     showToast('Ban selip! Lepas gas sebentar, pakai 4L [G], atau turunkan PSI.', 3500);
   }
+}
+
+// Deep mud pulls the car toward its escape speed at this rate per second
+const TRAP_DRAG = 6;
+const trapped = { depth: 0, rocking: 0, lastDirection: 0, hintTime: 0 };
+
+/**
+ * Escape speed in deep mud, in m/s. Flooring it only digs the wheels in;
+ * low range, soft tyres, gentle throttle and rocking between R and 1 find grip.
+ */
+function updateMudTrap(dt, inTrap, direction) {
+  const { throttle, tirePsi, driveMode, diffLock, winchPulling } = state;
+  if (!inTrap) {
+    trapped.depth = Math.max(0, trapped.depth - dt * 1.5);
+    trapped.rocking = 0;
+    trapped.lastDirection = 0;
+    return 0;
+  }
+  if (direction && throttle > 0.3 && direction !== trapped.lastDirection) {
+    if (trapped.lastDirection) trapped.rocking = Math.min(1, trapped.rocking + 0.5);
+    trapped.lastDirection = direction;
+  }
+  trapped.rocking = Math.max(0, trapped.rocking - dt * 0.07);
+
+  let grip = driveMode === '4L' ? 0.22 : driveMode === '4H' ? 0.1 : 0;
+  grip += diffLock ? 0.14 : 0;
+  grip += clamp01((32 - tirePsi[0]) / 16) * 0.26;
+  grip += clamp01((0.85 - throttle) / 0.35) * 0.18;
+  grip += trapped.rocking * 0.45;
+  if (winchPulling) grip = 1;
+  const digging = grip < 0.5 ? throttle * 0.35 : -0.5;
+  trapped.depth = clamp01(trapped.depth + digging * dt);
+
+  trapped.hintTime = Math.max(0, trapped.hintTime - dt);
+  if (trapped.depth > 0.5 && trapped.hintTime === 0) {
+    trapped.hintTime = 12;
+    showToast('Terjebak lumpur! Coba: 4L + diff lock, turunkan PSI, gas pelan, bolak-balik R dan 1, atau winch.', 5000);
+  }
+  return 0.16 + 2.4 * clamp01((grip - 0.3) / 0.7) * (1 - 0.35 * trapped.depth);
 }
 
 /** Turns the wheels; in mud the steering answers late and the tail steps out */
@@ -160,6 +211,8 @@ function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
   crashCooldown = Math.max(0, crashCooldown - dt);
+  effectCooldown = Math.max(0, effectCooldown - dt);
+  updateCrashEffects(dt);
   state.terrainRecoveryCooldown = Math.max(0, state.terrainRecoveryCooldown - dt);
   updateWaterRipples(dt);
   updateMudSpray(dt);
@@ -180,7 +233,7 @@ function animate() {
     controls.target.copy(chassisMesh.position).add(new THREE.Vector3(0, 0.7, 0));
     controls.update();
     updateSunShadow(chassisMesh.position);
-    renderer.render(scene, camera);
+    renderFrame(dt);
     return;
   }
 
@@ -191,7 +244,9 @@ function animate() {
   const handbrake = keys.Space ? 1 : 0;
 
   const gearSpec = GEAR_SPECS[state.gear];
-  const inMud = isOnMud(chassisBody.position.x, chassisBody.position.z);
+  const inTrap = Boolean(getMudTrap(chassisBody.position.x, chassisBody.position.z));
+  const inMud = inTrap || isOnMud(chassisBody.position.x, chassisBody.position.z);
+  const onSlickRock = isOnSlickRock(chassisBody.position.z);
   const inWater = (activeMap.waterZones || []).some(
     (zone) =>
       Math.hypot(chassisBody.position.x - zone.x, chassisBody.position.z - zone.z) < zone.r
@@ -307,8 +362,18 @@ function animate() {
       gearSpec.dir;
   }
 
+  const escapeSpeed = updateMudTrap(dt, inTrap, gearSpec.dir);
+  if (inTrap) {
+    const push = engineReady ? Math.min(1, state.throttle * 2.5) : 0;
+    const uphill = forwardDirection.y * gearSpec.dir;
+    // Only enough force to reach the escape speed, whatever the slope
+    totalDriveForce =
+      chassisBody.mass * (TRAP_DRAG * escapeSpeed + 9.82 * Math.max(0, uphill)) * push * gearSpec.dir;
+  }
+
   const steeringAtSpeed = 1 - Math.min(0.45, speedMs / 40);
   updateMudSlip(dt, inMud);
+  if (inTrap && state.throttle > 0.1) mudSlip = Math.max(mudSlip, 0.6 + trapped.depth * 0.9);
   applySteering(steer * 0.48 * steeringAtSpeed, speedMs, dt);
 
   const engineBrake =
@@ -338,10 +403,13 @@ const surfaceGrip = inWater
         : 1;
     const diffGrip = state.diffLock ? 1.18 : 1;
     const pressureGrip = Math.max(0.82, Math.min(1.14, 1 + (24 - state.tirePsi[i]) * 0.012));
-    const lowRangeCrawlGrip = inMud && (state.driveMode === '4L' || state.diffLock) ? 1.35 : 0.9 * weatherGrip;
+    const lowRange = state.driveMode === '4L' || state.diffLock;
+    // Wet stone lets go when the wheels are pushed hard
+    const lowestGrip = onSlickRock ? 0 : inMud ? (lowRange ? 1.05 : 0.75) : 0.9 * weatherGrip;
+    const rockGrip = onSlickRock ? 0.38 : 1;
     vehicle.wheelInfos[i].frictionSlip = Math.max(
-      lowRangeCrawlGrip,
-      2.6 * surfaceGrip * weatherGrip * diffGrip * pressureGrip
+      lowestGrip,
+      2.6 * rockGrip * surfaceGrip * weatherGrip * diffGrip * pressureGrip
     );
 
     const drivenWheels = state.driveMode === '2WD' ? 2 : 4;
@@ -351,7 +419,12 @@ const surfaceGrip = inWater
     vehicle.setBrake(brakeForce, i);
   }
 
-  state.surfaceDrag = inWater
+  const sink = 0.08 * trapped.depth;
+  for (const wheel of vehicle.wheelInfos) wheel.radius = (wheel.fitRadius ?? 0.45) - sink;
+
+  state.surfaceDrag = inTrap
+    ? (state.winchPulling ? 1.5 : TRAP_DRAG)
+    : inWater
     ? activeMap.waterDrag || 0
     : inMud
       ? activeMap.mudDrag || 0
@@ -371,6 +444,7 @@ const surfaceGrip = inWater
   prevChassisPos.copy(chassisMesh.position);
   streamScenery(chassisBody.position.z);
   world.step(1 / 60, dt, 6);
+  updateHazards(dt);
 
   if (!hasFallen() && Math.abs(chassisBody.position.x - activeMap.routeX(chassisBody.position.z)) < 10) {
     activeMap.stages.slice(0, -1).forEach((stage, index) => {
@@ -388,7 +462,7 @@ const surfaceGrip = inWater
 
   syncCar(dt, cockpitView);
   if (state.playerNameTag) {
-    state.playerNameTag.position.set(chassisMesh.position.x, chassisMesh.position.y + 3.4, chassisMesh.position.z);
+    state.playerNameTag.position.set(chassisMesh.position.x, chassisMesh.position.y + NAME_TAG_HEIGHT, chassisMesh.position.z);
   }
 
   // Engine shake only looks right from outside the car
@@ -493,6 +567,6 @@ const surfaceGrip = inWater
   updateHUD();
   updateTouchControls();
   updateSunShadow(chassisMesh.position);
-  renderer.render(scene, camera);
+  renderFrame(dt);
 }
 animate();

@@ -236,3 +236,10 @@ body.touch #touch-controls { display: block; position: fixed; inset: 0; z-index:
   .touch-speed { top: calc(64px + env(safe-area-inset-top)); left: auto; right: 14px; transform: none; }
   body.touch #hud .toast { top: calc(128px + env(safe-area-inset-top)); max-width: 86vw; }
 }
+
+#hit-flash {
+  position: fixed; inset: 0; z-index: 9; opacity: 0; pointer-events: none;
+  background: radial-gradient(circle, transparent 45%, rgba(220, 38, 38, 0.75));
+}
+#hit-flash.hit { animation: hit-flash 0.55s ease-out; }
+@keyframes hit-flash { from { opacity: var(--strength, 0.5); } to { opacity: 0; } }
