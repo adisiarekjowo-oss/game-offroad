@@ -1,0 +1,185 @@
+import { createServer } from 'node:http';
+import { Server } from 'socket.io';
+import { randomInt } from 'node:crypto';
+
+const PORT = Number(process.env.PORT) || 3001;
+const MAX_PLAYERS = 10;
+const BROADCAST_INTERVAL_MS = 50;
+const EMPTY_ROOM_GRACE_MS = 60000;
+const VALID_WEATHER = new Set([
+  'clear-day', 'clear-evening', 'clear-night',
+  'rain-day', 'rain-evening', 'rain-night',
+  'snow-day', 'snow-evening', 'snow-night',
+]);
+const VALID_MAPS = new Set(['forest', 'rocky', 'desert', 'swamp']);
+const rooms = new Map();
+const httpServer = createServer();
+const io = new Server(httpServer, { cors: { origin: '*' }, maxHttpBufferSize: 1e5 });
+
+function makeRoomCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code;
+  do {
+    code = Array.from({ length: 5 }, () => alphabet[randomInt(alphabet.length)]).join('');
+  } while (rooms.has(code));
+  return code;
+}
+
+function publicRoom(room) {
+  return {
+    roomCode: room.code,
+    hostId: room.hostId,
+    weather: room.weather,
+    mapId: room.mapId,
+    raceStartedAt: room.raceStartedAt,
+    players: Object.fromEntries(
+      [...room.players.entries()].map(([id, player]) => [id, { ...player }])
+    ),
+  };
+}
+
+function broadcastRoom(room) {
+  room.dirty = false;
+  io.to(room.code).emit('roomState', publicRoom(room));
+}
+
+// One broadcast per tick, however many players sent an update
+setInterval(() => {
+  for (const room of rooms.values()) {
+    if (room.dirty) broadcastRoom(room);
+  }
+}, BROADCAST_INTERVAL_MS);
+
+/** Takes back the player of a dropped connection, even if the server still sees it as online */
+function reclaimPlayer(room, clientId, socket) {
+  const session = room.sessions.get(clientId);
+  if (!session) return null;
+  const player = room.players.get(session.socketId) || session.player;
+  if (room.players.delete(session.socketId)) {
+    if (room.hostId === session.socketId) room.hostId = socket.id;
+    const oldSocket = io.sockets.sockets.get(session.socketId);
+    if (oldSocket) {
+      oldSocket.data.roomCode = null;
+      oldSocket.disconnect(true);
+    }
+  }
+  return player;
+}
+
+io.on('connection', (socket) => {
+  socket.on('join', (payload = {}, acknowledge = () => {}) => {
+    if (socket.data.roomCode) {
+      acknowledge({ ok: false, error: 'Anda sudah berada di server.' });
+      return;
+    }
+
+    const requestedCode = String(payload.roomCode || '').trim().toUpperCase();
+    let room = requestedCode ? rooms.get(requestedCode) : null;
+    if (requestedCode && !room) {
+      acknowledge({ ok: false, error: 'Nomor server tidak ditemukan.' });
+      return;
+    }
+    const clientId = String(payload.clientId || '').slice(0, 64);
+    const returningPlayer = room && clientId ? reclaimPlayer(room, clientId, socket) : null;
+    if (room && room.players.size >= MAX_PLAYERS) {
+      acknowledge({ ok: false, error: 'Server penuh (maksimal 10 pemain).' });
+      return;
+    }
+
+    if (!room) {
+      room = {
+        code: makeRoomCode(),
+        hostId: socket.id,
+        weather: VALID_WEATHER.has(payload.weather) ? payload.weather : 'clear-day',
+        mapId: VALID_MAPS.has(payload.mapId) ? payload.mapId : 'forest',
+        raceStartedAt: Date.now() + 10000,
+        players: new Map(),
+        sessions: new Map(),
+        dirty: false,
+        emptyTimer: null,
+      };
+      rooms.set(room.code, room);
+    }
+    clearTimeout(room.emptyTimer);
+    if (room.players.size === 0) room.hostId = socket.id;
+
+    const spawnIndex = room.players.size;
+    const gridColumn = spawnIndex % 5;
+    const gridRow = Math.floor(spawnIndex / 5);
+    const name = String(payload.name || 'Driver4x4').trim().slice(0, 16) || 'Driver4x4';
+    const player = returningPlayer || {
+      name,
+      car: String(payload.car || '').slice(0, 64),
+      pos: { x: (gridColumn - 2) * 2.5, y: 1, z: 4 - gridRow * 5 },
+      quat: { x: 0, y: 0, z: 0, w: 1 },
+      stage: 1,
+      resets: 0,
+      damageEvents: 0,
+      finished: false,
+      finishTime: null,
+      score: 0,
+      connectedAt: Date.now(),
+    };
+    player.updatedAt = Date.now();
+    room.players.set(socket.id, player);
+    if (clientId) room.sessions.set(clientId, { socketId: socket.id, player });
+    socket.data.clientId = clientId;
+    socket.data.roomCode = room.code;
+    socket.join(room.code);
+
+    acknowledge({ ok: true, isHost: room.hostId === socket.id, room: publicRoom(room) });
+    broadcastRoom(room);
+  });
+
+  socket.on('update', (update = {}) => {
+    const room = rooms.get(socket.data.roomCode);
+    const player = room?.players.get(socket.id);
+    if (!player) return;
+    if (update.pos && ['x', 'y', 'z'].every((key) => Number.isFinite(update.pos[key]))) {
+      player.pos = {
+        x: Math.max(-500, Math.min(500, update.pos.x)),
+        y: Math.max(-100, Math.min(300, update.pos.y)),
+        z: Math.max(-50, Math.min(300, update.pos.z)),
+      };
+    }
+    if (update.quat && ['x', 'y', 'z', 'w'].every((key) => Number.isFinite(update.quat[key]))) {
+      player.quat = Object.fromEntries(['x', 'y', 'z', 'w'].map((key) => [key, update.quat[key]]));
+    }
+    if (Number.isInteger(update.stage)) player.stage = Math.max(1, Math.min(20, update.stage));
+    if (Number.isInteger(update.resets)) player.resets = Math.max(0, Math.min(999, update.resets));
+    if (Number.isInteger(update.damageEvents)) player.damageEvents = Math.max(0, Math.min(999, update.damageEvents));
+    player.score = Math.max(0, player.stage * 100 - player.resets * 35 - player.damageEvents * 20);
+    if (typeof update.finished === 'boolean' && update.finished && !player.finished) {
+      player.finished = true;
+      player.finishTime = Date.now();
+    }
+    player.updatedAt = Date.now();
+    room.dirty = true;
+  });
+
+  socket.on('setWeather', (weather) => {
+    const room = rooms.get(socket.data.roomCode);
+    if (!room || room.hostId !== socket.id || !VALID_WEATHER.has(weather)) return;
+    room.weather = weather;
+    broadcastRoom(room);
+  });
+
+  socket.on('disconnect', (reason) => {
+    const room = rooms.get(socket.data.roomCode);
+    if (!room) return;
+    room.players.delete(socket.id);
+    const leftOnPurpose = reason === 'client namespace disconnect';
+    if (leftOnPurpose) room.sessions.delete(socket.data.clientId);
+    if (room.players.size === 0) {
+      // A dropped connection gets time to come back to the same room
+      room.emptyTimer = setTimeout(() => rooms.delete(room.code), leftOnPurpose ? 0 : EMPTY_ROOM_GRACE_MS);
+      return;
+    }
+    if (room.hostId === socket.id) room.hostId = room.players.keys().next().value;
+    broadcastRoom(room);
+  });
+});
+
+httpServer.listen(PORT, '0.0.0.0', () => {
+  console.log(`Offroad multiplayer server listening on :${PORT} (max ${MAX_PLAYERS} players/room)`);
+});

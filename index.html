@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Low Range 4x4 — Browser Edition</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Menu Utama -->
+    <div id="menu-overlay" class="overlay">
+      <div class="menu-card">
+        <h1>LOW RANGE <span>4x4</span></h1>
+        <p class="subtitle">Offroad Technical Simulator • Browser Edition</p>
+        <div class="input-group">
+          <label for="player-name">Nama Pengemudi</label>
+          <input id="player-name" type="text" value="Driver4x4" maxlength="16" />
+        </div>
+        <div class="input-group">
+          <label for="server-url">Server Multiplayer (untuk mode MP)</label>
+          <input id="server-url" type="text" value="http://localhost:3001" />
+        </div>
+        <div class="input-group">
+          <label for="room-code">Nomor server (kosongkan untuk buat server baru)</label>
+          <input id="room-code" type="text" maxlength="5" placeholder="Contoh: A7K2P" />
+        </div>
+        <div class="input-group">
+          <label for="room-weather">Cuaca (di multiplayer ditentukan host)</label>
+          <select id="room-weather">
+            <option value="clear-day">Cerah · Siang</option>
+            <option value="clear-evening">Cerah · Sore</option>
+            <option value="clear-night">Cerah · Malam</option>
+            <option value="rain-day">Hujan · Siang</option>
+            <option value="rain-evening">Hujan · Sore</option>
+            <option value="rain-night">Hujan · Malam</option>
+            <option value="snow-day">Salju · Siang</option>
+            <option value="snow-evening">Salju · Sore</option>
+            <option value="snow-night">Salju · Malam</option>
+          </select>
+        </div>
+        <div class="menu-buttons">
+          <button id="btn-solo" class="btn primary">MULAI SOLO</button>
+          <button id="btn-mp" class="btn secondary">BUAT / GABUNG SERVER</button>
+        </div>
+        <p id="mp-status" class="status-text"></p>
+      </div>
+    </div>
+
+    <!-- HUD Kondisi Mobil -->
+    <div id="hud" class="hidden">
+      <!-- Kiri Atas: Info Status & Mode -->
+      <div class="panel top-left">
+        <div class="row">
+          <span class="badge" id="mode-badge">SOLO</span>
+          <span id="online-count" class="muted">1 Pemain</span>
+        </div>
+        <div class="row small">
+          <span id="stage-status" class="muted">STAGE 1 / 5 · Checkpoint: Start</span>
+        </div>
+        <div class="row small">
+          <span id="room-status" class="muted">SOLO</span>
+        </div>
+        <div id="leaderboard" class="leaderboard muted"></div>
+        <div class="stat-bar">
+          <span>BENSIN</span>
+          <div class="bar"><div id="fuel-fill" class="fill green"></div></div>
+          <span id="fuel-val">100%</span>
+        </div>
+        <div class="stat-bar">
+          <span>MESIN</span>
+          <div class="bar"><div id="engine-fill" class="fill blue"></div></div>
+          <span id="engine-val">100%</span>
+        </div>
+        <div class="stat-bar">
+          <span>SUHU</span>
+          <div class="bar"><div id="temp-fill" class="fill orange"></div></div>
+          <span id="temp-val">82°C</span>
+        </div>
+        <div class="row small">
+        
+          <span id="winch-status" class="muted">Winch: OFF</span>
+        </div>
+      </div>
+
+      <!-- Kanan Atas: Status 4 Roda (Tekanan & Bocor) -->
+      <div class="panel top-right">
+        <div class="panel-title">KONDISI BAN (PSI)</div>
+        <div class="tires-grid">
+          <div class="tire-box" id="tire-0">
+            <div class="tire-name">FL</div>
+            <div class="tire-psi" id="psi-0">32 PSI</div>
+            <div class="tire-state ok" id="state-0">OK</div>
+            <button data-tire="0" class="mini-btn fix-btn">Set 32</button>
+          </div>
+          <div class="tire-box" id="tire-1">
+            <div class="tire-name">FR</div>
+   <div class="tire-psi" id="psi-1">32 PSI</div>
+            <div class="tire-state ok" id="state-1">OK</div>
+            <button data-tire="1" class="mini-btn fix-btn">Set 32</button>
+          </div>
+          <div class="tire-box" id="tire-2">
+            <div class="tire-name">RL</div>
+            <div class="tire-psi" id="psi-2">32 PSI</div>
+            <div class="tire-state ok" id="state-2">OK</div>
+            <button data-tire="2" class="mini-btn fix-btn">Set 32</button>
+          </div>
+          <div class="tire-box" id="tire-3">
+            <div class="tire-name">RR</div>
+            <div class="tire-psi" id="psi-3">32 PSI</div>
+            <div class="tire-state ok" id="state-3">OK</div>
+            <button data-tire="3" class="mini-btn fix-btn">Set 32</button>
+          </div>
+        </div>
+        <div class="psi-controls">
+          <button id="btn-air-down" class="mini-btn">- PSI (Air Down)</button>
+          <button id="btn-air-up" class="mini-btn">+ PSI (Kompresor)</button>
+        </div>
+      </div>
+
+      <!-- Bawah Tengah: Notifikasi Interaksi -->
+      <div id="toast" class="toast hidden"></div>
+
+      <!-- Kanan Bawah: Speedometer & Drivetrain -->
+      <div class="panel bottom-right">
+        <div class="speed-display">
+          <span id="speed-val">0</span>
+          <span class="unit">KM/H</span>
+        </div>
+        <div class="drivetrain-row">
+          <button id="btn-drive" class="chip active">4H</button>
+          <button id="btn-diff" class="chip">DIFF: OFF</button>
+          <button id="btn-winch" class="chip">WINCH [E]</button>
+        </div>
+        <div class="drivetrain-row">
+          <button id="btn-reset-stage" class="chip">RESET [C]</button>
+          <button id="btn-menu" class="chip">MENU [ESC]</button>
+        </div>
+        <div class="controls-hint">
+          WASD: Jalan • Space: Rem Tangan • G: 2WD/4H/4L • L: Diff Lock • E: Winch • R: Tarik Winch • F: Servis Base Camp • C: Reset ke checkpoint terakhir
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

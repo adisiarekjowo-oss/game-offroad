@@ -1,0 +1,112 @@
+* { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+body, html { width: 100%; height: 100%; overflow: hidden; background: #111; color: #f1f5f9; }
+#game-canvas { display: block; width: 100vw; height: 100vh; }
+
+.hidden { display: none !important; }
+
+.overlay {
+  position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(circle at center, rgba(20, 28, 22, 0.72), rgba(8, 10, 12, 0.92));
+  backdrop-filter: blur(6px); z-index: 20;
+}
+.menu-card {
+  width: 390px; padding: 28px; border-radius: 14px;
+  background: rgba(20, 26, 22, 0.95); border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 20px 50px rgba(0,0,0,0.6); text-align: center;
+}
+.menu-card h1 { font-size: 2rem; letter-spacing: 2px; margin-bottom: 4px; }
+.menu-card h1 span { color: #f59e0b; }
+.subtitle { font-size: 0.85rem; color: #94a3b8; margin-bottom: 20px; }
+
+.input-group { text-align: left; margin-bottom: 12px; }
+.input-group label { display: block; font-size: 0.75rem; color: #cbd5e1; margin-bottom: 4px; }
+.input-group input, .input-group select {
+  width: 100%; padding: 9px 11px; border-radius: 8px;
+  border: 1px solid #334155; background: #0f172a; color: #f8fafc;
+}
+.menu-buttons { display: flex; gap: 10px; margin-top: 16px; }
+.btn {
+  flex: 1; padding: 11px; border: none; border-radius: 8px; font-weight: 700;
+  cursor: pointer; transition: transform 0.1s, opacity 0.15s;
+}
+.btn:hover { opacity: 0.92; transform: translateY(-1px); }
+.btn.primary { background: #f59e0b; color: #111; }
+.btn.secondary { background: #334155; color: #f8fafc; border: 1px solid #475569; }
+.status-text { margin-top: 12px; font-size: 0.8rem; color: #fbbf24; min-height: 18px; }
+
+.panel {
+  position: fixed; background: rgba(15, 23, 18, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 10px;
+  padding: 12px; backdrop-filter: blur(5px); z-index: 10;
+}
+.top-left { top: 14px; left: 14px; width: 250px; }
+.top-right { top: 14px; right: 14px; width: 245px; }
+.bottom-right { bottom: 14px; right: 14px; width: 320px; text-align: right; }
+
+.row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.row.small { font-size: 0.78rem; margin-top: 8px; margin-bottom: 0; }
+.badge { background: #f59e0b; color: #111; font-size: 0.7rem; font-weight: 800; padding: 2px 7px; border-radius: 4px; }
+.muted { color: #94a3b8; font-size: 0.75rem; }
+
+.stat-bar { display: grid; grid-template-columns: 52px 1fr 40px; gap: 6px; align-items: center; font-size: 0.72rem; margin-bottom: 6px; }
+.bar { height: 8px; background: rgba(255,255,255,0.12); border-radius: 4px; overflow: hidden; }
+.fill { height: 100%; width: 100%; transition: width 0.2s; }
+.fill.green { background: #22c55e; }
+.fill.blue { background: #38bdf8; }
+.fill.orange { background: #f97316; }
+
+.panel-title { font-size: 0.75rem; font-weight: 700; color: #cbd5e1; margin-bottom: 8px; text-align: center; }
+.leaderboard { font-size: 0.66rem; line-height: 1.4; margin-top: 6px; max-height: 98px; overflow: hidden; }
+.tires-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.tire-box {
+  background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 6px; padding: 6px; text-align: center;
+}
+.tire-box.flat { border-color: #ef4444; background: rgba(127, 29, 29, 0.45); }
+.tire-name { font-size: 0.7rem; color: #94a3b8; }
+.tire-psi { font-size: 0.85rem; font-weight: 700; margin: 2px 0; }
+.tire-state { font-size: 0.65rem; font-weight: 700; margin-bottom: 4px; }
+.tire-state.ok { color: #4ade80; }
+.tire-state.warn { color: #facc15; }
+.tire-state.flat { color: #f87171; }
+
+.mini-btn {
+  padding: 3px 6px; font-size: 0.68rem; border: 1px solid #475569;
+  background: #1e293b; color: #f8fafc; border-radius: 4px; cursor: pointer;
+}
+.mini-btn:hover { background: #334155; }
+.psi-controls { display: flex; gap: 6px; margin-top: 8px; }
+.psi-controls .mini-btn { flex: 1; padding: 5px; }
+
+.speed-display { font-size: 2.3rem; font-weight: 800; line-height: 1; margin-bottom: 8px; }
+.speed-display .unit { font-size: 0.85rem; color: #94a3b8; margin-left: 4px; }
+.drivetrain-row { display: flex; justify-content: flex-end; gap: 6px; margin-bottom: 8px; }
+.chip {
+  padding: 5px 10px; font-size: 0.72rem; font-weight: 700; border-radius: 6px;
+  border: 1px solid #475569; background: #1e293b; color: #e2e8f0; cursor: pointer;
+}
+.chip.active { background: #f59e0b; color: #111; border-color: #f59e0b; }
+.controls-hint { font-size: 0.66rem; color: #94a3b8; line-height: 1.35; }
+
+.toast {
+  position: fixed; bottom: 200px; left: 50%; transform: translateX(-50%);
+  background: rgba(15, 23, 18, 0.92); border: 1px solid #f59e0b;
+  color: #fde68a; padding: 8px 16px; border-radius: 8px; font-size: 0.82rem; font-weight: 600;
+  z-index: 25;
+}
+
+#custom-cockpit-panel, #analog-gauges {
+  position: fixed; bottom: 14px; z-index: 20; color: #f8fafc;
+  background: rgba(15, 23, 18, 0.88); border: 1px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(6px);
+}
+#custom-cockpit-panel { left: 14px; width: 292px; border-radius: 10px; padding: 12px; }
+#analog-gauges {
+  right: 346px; display: flex; gap: 12px; align-items: center;
+  border-radius: 14px; padding: 10px 14px;
+}
+
+/* Speed and RPM are still shown in the two side panels */
+@media (max-width: 960px) {
+  #analog-gauges { display: none; }
+}
