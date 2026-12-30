@@ -17,6 +17,7 @@ import {
 import { WEATHER_PRESETS, applyWeatherPreset } from './effects.js';
 import { createAnalogGaugesUI, hideResults, showToast, updateHUD } from './hud.js';
 import { connectMultiplayer, otherPlayers } from './multiplayer.js';
+import { enterFullscreen, setupTouchControls } from './touch.js';
 
 // The Docker build serves the game and the server from one address
 const DEFAULT_SERVER_URL = import.meta.env.VITE_SAME_ORIGIN
@@ -186,7 +187,7 @@ function toggleDayNight() {
 
   const [kind] = state.weather.split('-');
   applyWeatherPreset(`${kind}-${state.isNight ? 'day' : 'night'}`);
-  showToast(state.isNight ? 'Mode Malam aktif — tekan H untuk menyalakan lampu!' : 'Mode Siang aktif');
+  showToast(state.isNight ? 'Mode Malam aktif — nyalakan lampu [H]!' : 'Mode Siang aktif');
 }
 
 function cycleDriveMode() {
@@ -228,7 +229,7 @@ function toggleWinch() {
     state.winchActive = true;
     state.winchAnchor = nearest.clone();
     winchLine.visible = true;
-    showToast('Winch terkunci ke pohon! Tahan [R] untuk menarik.');
+    showToast('Winch terkunci ke pohon! Tahan tombol tarik [R].');
   } else {
     showToast('Tidak ada pohon dalam jangkauan 20m!');
   }
@@ -275,7 +276,20 @@ function toggleCamera() {
   });
   document.getElementById('btn-camera')?.classList.toggle('active', cockpitView);
   document.getElementById('hud')?.classList.toggle('compact', cockpitView);
-  showToast(cockpitView ? 'Kamera: kursi pengemudi (geser mouse untuk melihat sekitar)' : 'Kamera: belakang mobil');
+  showToast(cockpitView ? 'Kamera: kursi pengemudi (geser layar untuk melihat sekitar)' : 'Kamera: belakang mobil');
+}
+
+function serviceAtBaseCamp() {
+  const { x, z, r } = state.baseCamp;
+  if (Math.hypot(chassisBody.position.x - x, chassisBody.position.z - z) >= r) {
+    showToast('Servis ada di Base Camp (lingkaran hijau) atau Rest Area di tengah jalur.');
+    return;
+  }
+  state.fuel = 100;
+  state.engineHealth = 100;
+  state.engineTemp = 80;
+  state.engineDamageActive = false;
+  showToast('Base Camp: Bensin & mesin terisi penuh!');
 }
 
 function resetRun() {
@@ -370,7 +384,7 @@ function startGame(badge) {
       showToast(`Berkumpul di Stage 1. Start dalam ${Math.ceil((state.raceStartedAt - Date.now()) / 1000)} detik.`, 6000);
     }
   }
-  if (state.mode === 'solo' && state.isNight) showToast('Malam hari — tekan H untuk menyalakan lampu!', 4000);
+  if (state.mode === 'solo' && state.isNight) showToast('Malam hari — nyalakan lampu [H]!', 4000);
   createExtraControlsUI();
   createAnalogGaugesUI();
   updateHUD();
@@ -399,21 +413,7 @@ window.addEventListener('keydown', (e) => {
     resetToPreviousStage();
   }
   if (e.code === 'Escape') returnToMenu();
-  if (e.code === 'KeyF') {
-    const d = Math.hypot(
-      chassisBody.position.x - state.baseCamp.x,
-      chassisBody.position.z - state.baseCamp.z
-    );
-    if (d < state.baseCamp.r) {
-      state.fuel = 100;
-      state.engineHealth = 100;
-      state.engineTemp = 80;
-      state.engineDamageActive = false;
-      showToast('Base Camp: Bensin & mesin terisi penuh!');
-    } else {
-      showToast('Servis ada di Base Camp (lingkaran hijau) atau Rest Area di tengah jalur.');
-    }
-  }
+  if (e.code === 'KeyF') serviceAtBaseCamp();
 });
 
 window.addEventListener('keyup', (e) => {
@@ -427,6 +427,7 @@ window.addEventListener('resize', () => {
 });
 
 document.getElementById('btn-solo')?.addEventListener('click', () => {
+  enterFullscreen();
   state.playerName = document.getElementById('player-name')?.value || 'Driver4x4';
   state.mode = 'solo';
   state.roomCode = '';
@@ -435,6 +436,7 @@ document.getElementById('btn-solo')?.addEventListener('click', () => {
   startGame('SOLO');
 });
 document.getElementById('btn-mp')?.addEventListener('click', () => {
+  enterFullscreen();
   state.playerName = document.getElementById('player-name')?.value || 'Driver4x4';
   const url = document.getElementById('server-url')?.value.trim() || DEFAULT_SERVER_URL;
   connectMultiplayer(url, state.playerName, { weather: getMenuWeather(), startGame, returnToMenu });
@@ -443,6 +445,22 @@ document.getElementById('room-code')?.addEventListener('input', (event) => {
   for (const id of ['room-weather', 'room-time']) {
     document.getElementById(id).disabled = Boolean(event.target.value.trim());
   }
+});
+
+setupTouchControls({
+  setGear,
+  engine: toggleEngine,
+  drive: cycleDriveMode,
+  diff: toggleDiffLock,
+  winch: toggleWinch,
+  lights: toggleLights,
+  time: toggleDayNight,
+  camera: toggleCamera,
+  service: serviceAtBaseCamp,
+  reset: () => resetToPreviousStage(),
+  menu: returnToMenu,
+  airDown: () => adjustTirePressure(-2),
+  airUp: () => adjustTirePressure(2),
 });
 
 document.getElementById('btn-drive')?.addEventListener('click', cycleDriveMode);

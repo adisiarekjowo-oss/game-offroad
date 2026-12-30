@@ -74,3 +74,6 @@ export function getWeatherLabel() {
 }
 
 export const keys = {};
+
+// Analog values from the on-screen joystick and pedals
+export const touchInput = { steer: 0, gas: 0, brake: 0 };

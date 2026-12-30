@@ -11,7 +11,11 @@ let intakeFilter = null;
 let intakeGain = null;
 
 export function initEngineAudio() {
-  if (audioCtx) return;
+  if (audioCtx) {
+    // Phones keep sound paused until a tap has finished
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    return;
+  }
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   audioCtx = new AudioCtx();
 

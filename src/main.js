@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AVAILABLE_CARS, GEAR_SPECS, keys, state } from './state.js';
+import { AVAILABLE_CARS, GEAR_SPECS, keys, state, touchInput } from './state.js';
 import {
   AVAILABLE_MAPS,
   clamp01,
@@ -34,6 +34,7 @@ import {
 import { showResults, showToast, updateHUD } from './hud.js';
 import { updateRemotePlayers } from './multiplayer.js';
 import { injectModMenuInStartScreen, resetToPreviousStage } from './controls.js';
+import { updateTouchControls } from './touch.js';
 
 const RUT_SPACING = 0.7;
 let rutDistance = 0;
@@ -184,9 +185,9 @@ function animate() {
   }
 
   const raceLocked = state.mode === 'mp' && Date.now() < state.raceStartedAt;
-  const gas = !raceLocked && (keys.KeyW || keys.ArrowUp) ? 1 : 0;
-  const brakeInput = keys.KeyS || keys.ArrowDown ? 1 : 0;
-  const steer = (keys.KeyA || keys.ArrowLeft ? 1 : 0) - (keys.KeyD || keys.ArrowRight ? 1 : 0);
+  const gas = raceLocked ? 0 : keys.KeyW || keys.ArrowUp ? 1 : touchInput.gas;
+  const brakeInput = keys.KeyS || keys.ArrowDown ? 1 : touchInput.brake;
+  const steer = (keys.KeyA || keys.ArrowLeft ? 1 : 0) - (keys.KeyD || keys.ArrowRight ? 1 : 0) || touchInput.steer;
   const handbrake = keys.Space ? 1 : 0;
 
   const gearSpec = GEAR_SPECS[state.gear];
@@ -323,7 +324,7 @@ function animate() {
   const brakeForce = Math.max(
     state.parked ? 65 : 0,
     handbrake ? 65 : 0,
-    brakeInput ? 42 : 0,
+    brakeInput * 42,
     engineBrake,
     crawlSpeedBrake
   );
@@ -490,6 +491,7 @@ const surfaceGrip = inWater
   }
 
   updateHUD();
+  updateTouchControls();
   updateSunShadow(chassisMesh.position);
   renderer.render(scene, camera);
 }

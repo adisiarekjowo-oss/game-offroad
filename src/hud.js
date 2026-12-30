@@ -43,7 +43,8 @@ export function createAnalogGaugesUI() {
 export function showToast(msg, ms = 2200) {
   const el = document.getElementById('toast');
   if (!el) return;
-  el.textContent = msg;
+  // Key names mean nothing on a phone
+  el.textContent = document.body.classList.contains('touch') ? msg.replace(/ \[\w+\]/g, '') : msg;
   el.classList.remove('hidden');
   clearTimeout(showToast._t);
   showToast._t = setTimeout(() => el.classList.add('hidden'), ms);

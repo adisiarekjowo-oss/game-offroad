@@ -4,7 +4,9 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 const canvas = document.getElementById('game-canvas');
 export const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+// Phone screens are dense, so a lower resolution saves a lot of GPU work
+const MAX_PIXEL_RATIO = window.matchMedia('(pointer: coarse)').matches ? 1.25 : 2;
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.VSMShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -95,8 +97,15 @@ export function updateCockpitCamera(car, eye, dt, motion) {
   camera.quaternion.copy(car.quaternion).multiply(FACE_FORWARD).multiply(lookRotation);
 }
 
+// Phones don't report movementX reliably, so the last position is kept here
+const drag = { id: null, x: 0, y: 0 };
+canvas.addEventListener('pointerdown', ({ pointerId, clientX, clientY }) => {
+  Object.assign(drag, { id: pointerId, x: clientX, y: clientY });
+});
 canvas.addEventListener('pointermove', (event) => {
-  if (!cockpitView || !event.buttons) return;
-  look.yaw = THREE.MathUtils.clamp(look.yaw + event.movementX * 0.004, -2.4, 2.4);
-  look.pitch = THREE.MathUtils.clamp(look.pitch + event.movementY * 0.004, -0.7, 0.7);
+  if (!cockpitView || !event.buttons || event.pointerId !== drag.id) return;
+  look.yaw = THREE.MathUtils.clamp(look.yaw + (event.clientX - drag.x) * 0.004, -2.4, 2.4);
+  look.pitch = THREE.MathUtils.clamp(look.pitch + (event.clientY - drag.y) * 0.004, -0.7, 0.7);
+  drag.x = event.clientX;
+  drag.y = event.clientY;
 });
