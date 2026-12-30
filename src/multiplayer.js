@@ -21,6 +21,7 @@ import { renderResults, showToast, updateHUD } from './hud.js';
 import { isCleanRun, rankPlayers } from './score.js';
 import { showImpact } from './crash.js';
 import { updateTyreEffects } from './wheelSpray.js';
+import { removeRemoteSpotter, syncRemoteSpotter } from './spotter.js';
 
 export const otherPlayers = new Map();
 const NO_EFFECTS = { lights: false, spin: 0, dir: 0, winch: null };
@@ -84,6 +85,7 @@ function removeRemotePlayer(id) {
   scene.remove(mesh, nameTag);
   rope.remove();
   world.removeBody(body);
+  removeRemoteSpotter(id);
   otherPlayers.delete(id);
 }
 
@@ -346,6 +348,7 @@ function syncRemotePlayers(players) {
     }
     const player = otherPlayers.get(id);
     player.fx = data.fx || NO_EFFECTS;
+    syncRemoteSpotter(id, data.name, player.fx.spotter);
     addRemoteSample(player, data);
   });
 

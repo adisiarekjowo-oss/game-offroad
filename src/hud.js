@@ -3,6 +3,7 @@ import { computeScore, isCleanRun, rankPlayers } from './score.js';
 import { getStageNumber } from './maps.js';
 import { chassisBody } from './physics.js';
 import { activeMap } from './mapBuilder.js';
+import { WORN, describeFlats, tireWearRatio } from './damage.js';
 
 export function createAnalogGaugesUI() {
   const hud = document.getElementById('hud');
@@ -130,12 +131,30 @@ export function updateHUD() {
   state.tirePsi.forEach((psi, index) => {
     const psiEl = document.getElementById(`psi-${index}`);
     const stateEl = document.getElementById(`state-${index}`);
-    if (psiEl) psiEl.textContent = `${psi} PSI`;
+    const flat = state.tireFlat[index];
+    const worn = tireWearRatio(index) >= WORN;
+    document.getElementById(`tire-${index}`)?.classList.toggle('flat', flat);
+    if (psiEl) psiEl.textContent = `${flat ? 0 : psi} PSI`;
     if (stateEl) {
-      stateEl.textContent = psi <= 16 ? 'LOW PSI' : psi >= 30 ? 'ROAD' : 'OFF-ROAD';
-      stateEl.className = `tire-state ${psi <= 16 || psi >= 34 ? 'warn' : 'ok'}`;
+      stateEl.textContent = flat ? 'BOCOR' : worn ? 'AUS' : psi <= 16 ? 'LOW PSI' : psi >= 30 ? 'ROAD' : 'OFF-ROAD';
+      stateEl.className = `tire-state ${flat ? 'flat' : worn || psi <= 16 || psi >= 34 ? 'warn' : 'ok'}`;
     }
   });
+
+  const { supplies } = state;
+  for (const kind of ['tire', 'engine', 'fuel']) {
+    const count = document.getElementById(`supply-${kind}`);
+    if (!count) continue;
+    count.textContent = supplies[kind];
+    count.parentElement.classList.toggle('empty', supplies[kind] === 0);
+  }
+  const alert = document.getElementById('car-alert');
+  if (alert) {
+    const flats = describeFlats();
+    const problems = [flats && `Ban bocor: ${flats}`, state.engineHealth < 50 && 'Mesin rusak', state.fuel < 15 && 'Bensin tipis'];
+    alert.textContent = problems.filter(Boolean).join(' · ');
+  }
+  document.getElementById('btn-spotter')?.classList.toggle('dim', state.gear !== 'P');
 
   const fuelFill = document.getElementById('fuel-fill');
   const fuelVal = document.getElementById('fuel-val');

@@ -11,6 +11,9 @@ const BUMP_INTERVAL_MS = 400;
 const BUMP_RANGE = 9;
 const MAX_BUMP_SPEED = 7;
 const MAX_ROPE = 34;
+// Large enough for the longest map, in meters and stages
+const MAX_TRAIL = 1000;
+const MAX_STAGE = 40;
 const VALID_WEATHER = new Set(
   ['clear', 'hot', 'rain', 'storm', 'snow'].flatMap((kind) => ['day', 'evening', 'night'].map((time) => `${kind}-${time}`))
 );
@@ -60,12 +63,25 @@ function readWinch(winch, socketId, player, room) {
   return { x: clampTo(x, 1.5), y: clampTo(y, 1.5), z: clampTo(z, 3), id: winch.id, pull };
 }
 
+/** Position of a player who left the car on foot, or null */
+function readSpotter(spotter) {
+  if (!isPoint(spotter) || !Number.isFinite(spotter.yaw)) return null;
+  return {
+    x: clampTo(spotter.x, 500),
+    y: clampTo(spotter.y, 300),
+    z: clampTo(spotter.z, MAX_TRAIL),
+    yaw: spotter.yaw,
+    busy: spotter.busy === true,
+  };
+}
+
 function readEffects(fx, socketId, player, room) {
   return {
     lights: fx.lights === true,
     spin: Number.isFinite(fx.spin) ? Math.max(0, Math.min(1.5, fx.spin)) : 0,
     dir: fx.dir === -1 || fx.dir === 1 ? fx.dir : 0,
     winch: readWinch(fx.winch, socketId, player, room),
+    spotter: readSpotter(fx.spotter),
   };
 }
 
@@ -170,7 +186,7 @@ io.on('connection', (socket) => {
       player.pos = {
         x: Math.max(-500, Math.min(500, update.pos.x)),
         y: Math.max(-100, Math.min(300, update.pos.y)),
-        z: Math.max(-50, Math.min(600, update.pos.z)),
+        z: Math.max(-50, Math.min(MAX_TRAIL, update.pos.z)),
       };
     }
     if (update.quat && ['x', 'y', 'z', 'w'].every((key) => Number.isFinite(update.quat[key]))) {
@@ -179,7 +195,7 @@ io.on('connection', (socket) => {
     if (update.fx && typeof update.fx === 'object') player.fx = readEffects(update.fx, socket.id, player, room);
     // Results are final once a player has finished
     if (!player.finished) {
-      if (Number.isInteger(update.stage)) player.stage = Math.max(1, Math.min(20, update.stage));
+      if (Number.isInteger(update.stage)) player.stage = Math.max(1, Math.min(MAX_STAGE, update.stage));
       if (Number.isInteger(update.resets)) player.resets = Math.max(0, Math.min(999, update.resets));
       if (Number.isInteger(update.damageEvents)) player.damageEvents = Math.max(0, Math.min(999, update.damageEvents));
       if (update.finished === true) {

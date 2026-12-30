@@ -1,10 +1,11 @@
-import { state, keys, touchInput } from './state.js';
+import { state, keys, touchInput, walkInput } from './state.js';
 import { chassisBody } from './physics.js';
 import { cockpitView } from './scene.js';
 import { initEngineAudio } from './audio.js';
 import { isAimingWinch } from './winch.js';
+import { isSpotterOut } from './spotter.js';
 
-const GEARS = ['R', 'N', '1', '2', '3', '4'];
+const GEARS = ['P', 'R', 'N', '1', '2', '3', '4'];
 const STEER_IN = 3.5;
 const STEER_BACK = 7;
 const MINI_KEY = 'offroad-mini-gauges';
@@ -12,6 +13,7 @@ const labels = new Map();
 let root = null;
 let toggleLights = null;
 let wasNight = false;
+let wasOnFoot = false;
 let steerTarget = 0;
 let releaseSteering = () => {};
 let panel = null;
@@ -24,7 +26,7 @@ const button = (name, text, className = '') =>
 
 const MARKUP = `
   <div class="touch-speed"><b data-label="speed">0</b> km/h</div>
-  <div class="touch-top">${button('camera', 'KAMERA')}${button('more', 'LAINNYA')}</div>
+  <div class="touch-top">${button('spotter', 'SPOTTER OUT')}${button('camera', 'KAMERA')}${button('more', 'LAINNYA')}</div>
   <div class="touch-drawer hidden">
     ${button('winch', 'WINCH')}${button('lights', 'LAMPU')}${button('time', 'MALAM')}
     ${button('airDown', 'PSI −')}${button('airUp', 'PSI +')}${button('service', 'SERVIS')}
@@ -34,6 +36,7 @@ const MARKUP = `
     <div class="touch-turn" data-turn="left" aria-label="Kiri"><svg viewBox="0 0 24 24"><path d="M15 4 7 12l8 8" /></svg></div>
     <div class="touch-turn" data-turn="right" aria-label="Kanan"><svg viewBox="0 0 24 24"><path d="m9 4 8 8-8 8" /></svg></div>
   </div>
+  <div class="walk-stick" aria-label="Jalan kaki"><div class="walk-base"><div class="walk-knob"></div></div></div>
   <div class="touch-quick">
     ${button('engine', 'START MESIN', 'wide')}${button('drive', '4H')}${button('diff', 'DIFF')}
     ${button('hook', 'KAITKAN', 'wide hidden')}${button('pull', 'TARIK WINCH', 'wide hidden')}
@@ -52,10 +55,12 @@ export const isTouchMode = () => document.body.classList.contains('touch');
 
 function releaseAll() {
   Object.assign(touchInput, { steer: 0, gas: 0, brake: 0 });
+  Object.assign(walkInput, { x: 0, y: 0 });
   keys.Space = false;
   keys.KeyR = false;
   if (!root) return;
   releaseSteering();
+  root.querySelector('.walk-knob').style.transform = '';
   root.querySelectorAll('.pressed').forEach((element) => element.classList.remove('pressed'));
   root.querySelectorAll('.touch-pedal').forEach((pedal) => pedal.style.removeProperty('--depth'));
 }
@@ -170,6 +175,28 @@ function updatePlayersToggle() {
   if (playersToggle.textContent !== label) playersToggle.textContent = label;
 }
 
+/** Analog stick that walks the spotter; only shown on foot */
+function setupWalkStick() {
+  const base = root.querySelector('.walk-base');
+  const knob = root.querySelector('.walk-knob');
+  trackFinger(
+    root.querySelector('.walk-stick'),
+    (event) => {
+      const box = base.getBoundingClientRect();
+      const reach = box.width * 0.36;
+      const dx = event.clientX - box.left - box.width / 2;
+      const dy = event.clientY - box.top - box.height / 2;
+      const scale = Math.min(1, reach / (Math.hypot(dx, dy) || 1)) / reach;
+      Object.assign(walkInput, { x: dx * scale, y: -dy * scale });
+      knob.style.transform = `translate(${dx * scale * reach}px, ${dy * scale * reach}px)`;
+    },
+    () => {
+      knob.style.transform = '';
+      Object.assign(walkInput, { x: 0, y: 0 });
+    }
+  );
+}
+
 function setupPedal(pedal) {
   const name = pedal.dataset.pedal;
   trackFinger(
@@ -215,6 +242,7 @@ export function setupTouchControls(actions) {
 
   blockBrowserZoom();
   setupSteering();
+  setupWalkStick();
   setupPanel();
   root.querySelectorAll('.touch-pedal').forEach(setupPedal);
   const holdKey = (name, code) => trackFinger(labels.get(name), () => (keys[code] = true), () => (keys[code] = false));
@@ -272,8 +300,14 @@ export async function enterFullscreen() {
 
 export function updateTouchControls(dt) {
   if (!root || !isTouchMode()) return;
+  if (isSpotterOut() !== wasOnFoot) {
+    // Fingers still down belong to controls that just disappeared
+    wasOnFoot = isSpotterOut();
+    releaseAll();
+  }
   moveSteering(dt);
   updatePlayersToggle();
+  labels.get('spotter').classList.toggle('dim', state.gear !== 'P');
   // The lamp button sits in the drawer, so nightfall switches the lights on
   if (state.started && state.isNight !== wasNight) {
     wasNight = state.isNight;

@@ -21,7 +21,7 @@ export const state = {
   selectedMap: AVAILABLE_MAPS[0].id,
   socket: null,
   engineOn: false,
-  gear: 'N', // 'R' | 'N' | '1' | '2' | '3' | '4'
+  gear: 'N', // 'P' | 'R' | 'N' | '1' | '2' | '3' | '4'
   rpm: 0, // 0 - 1
   throttle: 0,
   driveMode: '4H', // '2WD' | '4H' | '4L'
@@ -32,6 +32,10 @@ export const state = {
   engineHealth: 100,
   engineTemp: 82,
   tirePsi: [32, 32, 32, 32],
+  tireWear: [0, 0, 0, 0],
+  tireLimit: [100, 100, 100, 100],
+  tireFlat: [false, false, false, false],
+  supplies: { tire: 4, engine: 3, fuel: 3 },
   checkpointStageIndex: -1,
   resetCount: 0,
   parked: false,
@@ -61,6 +65,7 @@ export const state = {
 
 // Rasio gear dan kecepatan puncak (m/s; dikali 3.6 untuk km/jam).
 export const GEAR_SPECS = {
+  P: { dir: 0, ratio: 0, maxSpeed: 0, label: 'P' },
   R: { dir: -1, ratio: 3.4, maxSpeed: 3.2, label: 'R' },
   N: { dir: 0, ratio: 0, maxSpeed: 0, label: 'N' },
   1: { dir: 1, ratio: 4.0, maxSpeed: 10 / 3.6, label: '1' },
@@ -81,3 +86,6 @@ export const keys = {};
 
 // Analog values from the on-screen joystick and pedals
 export const touchInput = { steer: 0, gas: 0, brake: 0 };
+
+// Walking stick of the spotter: x right, y ahead, each -1 to 1
+export const walkInput = { x: 0, y: 0 };

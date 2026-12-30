@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { getWeatherLabel, state } from './state.js';
 import { playThunder } from './audio.js';
 import { camera, hemiLight, isPhone, scene, sun } from './scene.js';
-import { chassisBody } from './physics.js';
 import { activeMap, getTerrainHeight, waterRipples, snowCover } from './mapBuilder.js';
 import { chassisMesh } from './vehicle.js';
 import { showToast, updateHUD } from './hud.js';
@@ -251,7 +250,8 @@ export function updateWeatherEffects(dt) {
   const positions = weatherEffectPositions;
   const rain = weatherEffectKind !== 'snow';
   if (rain) updateLightning(dt);
-  weatherEffect.position.set(chassisBody.position.x, chassisBody.position.y - 5, chassisBody.position.z);
+  // Follows the view, which may be on a spotter far from the car
+  weatherEffect.position.set(camera.position.x, camera.position.y - 8, camera.position.z);
   if (rain) {
     for (let i = 0; i < positions.length; i += 6) {
       positions[i + 1] -= 24 * dt;

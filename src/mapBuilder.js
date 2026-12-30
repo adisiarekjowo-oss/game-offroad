@@ -171,7 +171,9 @@ function createTerrainMaterial(type, { vertexColors = true, side = THREE.FrontSi
   return material;
 }
 
-export const REST_AREA_RADIUS = 6;
+const REST_AREA_RADIUS = 9;
+export const SUPPLY_RADIUS = 0.75;
+export const supplyPoints = [];
 const SCENERY_CHUNK = 20;
 const sceneryChunks = new Map();
 const activeChunks = new Set();
@@ -182,15 +184,15 @@ function addSceneryBody(body) {
   sceneryChunks.get(key).push(body);
 }
 
-/** Keeps only trees and rocks near the car in the physics world */
-export function streamScenery(z) {
-  const center = Math.floor(z / SCENERY_CHUNK);
+/** Keeps only trees and rocks near the car and the spotter in the physics world */
+export function streamScenery(...places) {
+  const wanted = new Set(places.flatMap((z) => [-1, 0, 1].map((step) => Math.floor(z / SCENERY_CHUNK) + step)));
   for (const key of activeChunks) {
-    if (Math.abs(key - center) <= 1) continue;
+    if (wanted.has(key)) continue;
     sceneryChunks.get(key).forEach((body) => world.removeBody(body));
     activeChunks.delete(key);
   }
-  for (let key = center - 1; key <= center + 1; key++) {
+  for (const key of wanted) {
     if (activeChunks.has(key) || !sceneryChunks.has(key)) continue;
     sceneryChunks.get(key).forEach((body) => world.addBody(body));
     activeChunks.add(key);
@@ -330,7 +332,33 @@ function addTrailBody(shape, position, quaternion) {
   mapPhysicsBodies.push(body);
 }
 
-/** Canopy with fuel pumps, a cabin and a bench beside the trail */
+/** Small green dot on the ground where one spotter at a time restocks */
+function addSupplyPoint(x, z) {
+  const drape = (geometry, lift) => {
+    geometry.rotateX(-Math.PI / 2);
+    const position = geometry.attributes.position;
+    for (let i = 0; i < position.count; i++) {
+      position.setY(i, getTerrainHeight(x + position.getX(i), z + position.getZ(i)) + lift);
+    }
+    return geometry;
+  };
+  const look = { color: 0x22c55e, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4 };
+  const fill = new THREE.Mesh(
+    drape(new THREE.CircleGeometry(SUPPLY_RADIUS, 24, 0, Math.PI * 2), 0.12),
+    new THREE.MeshBasicMaterial({ ...look, transparent: true, opacity: 0.35 })
+  );
+  const ring = new THREE.Mesh(
+    drape(new THREE.RingGeometry(SUPPLY_RADIUS - 0.12, SUPPLY_RADIUS, 32), 0.14),
+    new THREE.MeshBasicMaterial(look)
+  );
+  for (const mesh of [fill, ring]) {
+    mesh.position.set(x, 0, z);
+    mapGroup.add(mesh);
+  }
+  supplyPoints.push(new THREE.Vector3(x, getTerrainHeight(x, z), z));
+}
+
+/** Supply post with a canopy, a cabin and a bench beside the trail */
 function buildRestArea() {
   const { z, side } = activeMap.restArea;
   const x = activeMap.routeX(z);
@@ -373,9 +401,9 @@ function buildRestArea() {
   context.fillStyle = '#ffffff';
   context.textAlign = 'center';
   context.font = 'bold 50px Segoe UI, sans-serif';
-  context.fillText('REST AREA', 256, 56);
+  context.fillText('POS PERBEKALAN', 256, 56);
   context.font = 'bold 36px Segoe UI, sans-serif';
-  context.fillText('ISI BENSIN & SERVIS', 256, 104);
+  context.fillText('BAN · PART MESIN · JERIKEN', 256, 104, 490);
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
   box(3.8, 0.95, 0.12, 0xffffff, 0, 3.9, -4.5, { map });
@@ -390,16 +418,10 @@ function buildRestArea() {
     group.quaternion
   );
 
-  const ring = new THREE.RingGeometry(REST_AREA_RADIUS - 0.35, REST_AREA_RADIUS, 56);
-  ring.rotateX(-Math.PI / 2);
-  const ringPosition = ring.attributes.position;
-  for (let i = 0; i < ringPosition.count; i++) {
-    const height = getTerrainHeight(x + ringPosition.getX(i), z + ringPosition.getZ(i));
-    ringPosition.setY(i, height + 0.14);
+  for (const along of [-3.4, 0, 3.4]) {
+    const spot = new THREE.Vector3(-side * 3.1, 0, along).applyQuaternion(group.quaternion).add(group.position);
+    addSupplyPoint(spot.x, spot.z);
   }
-  const ringMesh = new THREE.Mesh(ring, new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide }));
-  ringMesh.position.set(x, 0, z);
-  mapGroup.add(ringMesh);
 }
 
 /** Joins small still objects per material and 30 m of trail, so each group is one draw */
@@ -438,6 +460,7 @@ function clearCurrentMap() {
   trees.length = 0;
   rocks.length = 0;
   waterRipples.length = 0;
+  supplyPoints.length = 0;
 }
 
 export function buildMap(mapId) {

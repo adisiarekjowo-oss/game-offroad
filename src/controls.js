@@ -18,6 +18,8 @@ import { createAnalogGaugesUI, hideResults, showToast, updateHUD } from './hud.j
 import { clearRemotePlayers, connectMultiplayer } from './multiplayer.js';
 import { enterFullscreen, setupTouchControls } from './touch.js';
 import { resetWildlife } from './wildlife.js';
+import { WORN, resetDamage, tireWearRatio } from './damage.js';
+import { boardCar, isSpotterOut, leaveCar, pressSpotterKey } from './spotter.js';
 import { attachHighlighted, cancelAiming, isAimingWinch, releaseWinch, toggleWinch } from './winch.js';
 
 // The Docker build serves the game and the server from one address
@@ -87,9 +89,9 @@ function createExtraControlsUI() {
       <button id="btn-lights" style="padding:7px 10px; border-radius:6px; border:1px solid #475569; background:#1e293b; color:#fff; font-weight:700; cursor:pointer;">LAMPU</button>
       <button id="btn-time" style="padding:7px 10px; border-radius:6px; border:1px solid #475569; background:#1e293b; color:#fff; font-weight:700; cursor:pointer;">MALAM</button>
     </div>
-    <div style="font-size:0.72rem; color:#94a3b8; margin-bottom:4px;">TRANSMISI (R / N / 1 / 2 / 3 / 4)</div>
-    <div id="gear-row" style="display:grid; grid-template-columns:repeat(6, 1fr); gap:4px; margin-bottom:8px;">
-      ${['R', 'N', '1', '2', '3', '4']
+    <div style="font-size:0.72rem; color:#94a3b8; margin-bottom:4px;">TRANSMISI (P / R / N / 1 / 2 / 3 / 4)</div>
+    <div id="gear-row" style="display:grid; grid-template-columns:repeat(7, 1fr); gap:4px; margin-bottom:8px;">
+      ${['P', 'R', 'N', '1', '2', '3', '4']
         .map(
           (g) =>
             `<button data-gear="${g}" class="gear-btn" style="padding:6px 0; border-radius:5px; border:1px solid #475569; background:#1e293b; color:#e2e8f0; font-weight:800; cursor:pointer;">${g}</button>`
@@ -104,7 +106,7 @@ function createExtraControlsUI() {
       <div id="rpm-bar" style="width:0%; height:100%; background:#22c55e; transition:width 0.08s;"></div>
     </div>
     <div style="font-size:0.65rem; color:#94a3b8; margin-top:7px; line-height:1.3;">
-      Mouse: Geser bebas / Scroll Zoom • H: Lampu • M: Siang/Malam • 1-4 / 0(N) / V(R): Gigi
+      Mouse: Geser bebas / Scroll Zoom • H: Lampu • M: Siang/Malam • 1-4 / 0(N) / V(R) / B(P): Gigi
     </div>
   `;
   hud.appendChild(panel);
@@ -121,7 +123,7 @@ function toggleEngine() {
   initEngineAudio();
   state.engineOn = !state.engineOn;
   if (!state.engineOn) {
-    state.gear = 'N';
+    if (state.gear !== 'P') state.gear = 'N';
     showToast('Mesin dimatikan');
   } else {
     showToast('Mesin hidup! Pilih gigi (1–4 atau R) lalu gas.');
@@ -147,14 +149,22 @@ function resetTirePressure(index) {
     showToast('Atur tekanan ban hanya bisa dilakukan saat hampir berhenti.');
     return;
   }
+  if (state.tireFlat[index] || tireWearRatio(index) >= WORN) {
+    showToast('Ban ini rusak. Gigi P, turun sebagai spotter, lalu Repair Ban.');
+    return;
+  }
   state.tirePsi[index] = 32;
   showToast(`Ban ${index + 1} dikembalikan ke 32 PSI.`);
   updateHUD();
 }
 
 function setGear(g) {
-  if (!GEAR_SPECS[g]) return;
+  if (!GEAR_SPECS[g] || isSpotterOut()) return;
   const speedKph = chassisBody.velocity.length() * 3.6;
+  if (g === 'P' && speedKph > 4) {
+    showToast('Berhenti dulu sebelum masuk gigi P.');
+    return;
+  }
   if (g === 'R' && speedKph > 5) {
     showToast('Berhenti dulu sebelum masuk gigi mundur.');
     return;
@@ -220,26 +230,38 @@ export function resetToPreviousStage(reason = 'Reset') {
   chassisBody.angularVelocity.set(0, 0, 0);
   chassisBody.aabbNeedsUpdate = true;
   chassisBody.wakeUp();
-  state.gear = 'N';
+  state.gear = isSpotterOut() ? 'P' : 'N';
   state.throttle = 0;
   state.rpm = state.engineOn ? 0.16 : 0;
   if (!state.finished) state.resetCount += 1;
   state.parked = true;
-  // Enough to reach the rest area or finish after a breakdown
-  state.fuel = Math.max(state.fuel, 40);
-  if (state.engineHealth <= 0) state.engineHealth = 60;
+  // Free help only for players who used up their own supplies
+  if (state.supplies.fuel === 0) state.fuel = Math.max(state.fuel, 40);
+  if (state.supplies.engine === 0 && state.engineHealth <= 0) state.engineHealth = 60;
   state.engineTemp = Math.min(state.engineTemp, 95);
   releaseWinch();
   state.terrainRecoveryCooldown = 2;
+  const place = checkpointStage ? `checkpoint Stage ${checkpointStage.id}` : 'titik start';
   showToast(
-    checkpointStage
-      ? `${reason}: kembali ke checkpoint Stage ${checkpointStage.id}.`
-      : `${reason}: kembali ke titik start.`
+    isSpotterOut()
+      ? `${reason}: mobil kembali ke ${place}. Jalan kaki ke sana untuk masuk lagi.`
+      : `${reason}: kembali ke ${place}.`,
+    isSpotterOut() ? 5000 : 2200
   );
   updateHUD();
 }
 
+function toggleSpotter() {
+  if (isSpotterOut()) {
+    if (!pressSpotterKey('T')) showToast('Dekati pintu mobil Anda untuk masuk.');
+    return;
+  }
+  if (cockpitView && state.gear === 'P') toggleCamera();
+  leaveCar();
+}
+
 function toggleCamera() {
+  if (isSpotterOut()) return;
   setCockpitView(!cockpitView, chassisMesh);
   // Tinted glass makes the driver view too dark
   modelHolder.traverse((part) => {
@@ -251,9 +273,10 @@ function toggleCamera() {
 }
 
 function serviceAtBaseCamp() {
+  if (isSpotterOut()) return;
   const { x, z, r } = state.baseCamp;
   if (Math.hypot(chassisBody.position.x - x, chassisBody.position.z - z) >= r) {
-    showToast('Servis ada di Base Camp (lingkaran hijau) atau Rest Area di tengah jalur.');
+    showToast('Servis mobil hanya di Base Camp, lingkaran hijau besar di garis start.');
     return;
   }
   state.fuel = 100;
@@ -277,6 +300,7 @@ function resetRun() {
     result: null,
     parked: false,
   });
+  resetDamage();
   releaseWinch();
 }
 
@@ -287,6 +311,7 @@ function getMenuWeather() {
 }
 
 function returnToMenu() {
+  boardCar();
   state.engineOn = false;
   state.gear = 'N';
   state.throttle = 0;
@@ -361,6 +386,11 @@ window.addEventListener('keydown', (e) => {
   // Space is the handbrake, so it must not click the focused button
   if (e.code === 'Space') e.preventDefault();
 
+  if (e.code === 'KeyT') toggleSpotter();
+  if (isSpotterOut() && !['KeyH', 'KeyM', 'KeyC', 'Escape'].includes(e.code)) {
+    if (/^Digit[123]$/.test(e.code)) pressSpotterKey(e.code.at(-1));
+    return;
+  }
   if (e.code === 'KeyG') cycleDriveMode();
   if (e.code === 'KeyL') toggleDiffLock();
   if (e.code === 'KeyE') toggleWinch();
@@ -372,6 +402,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Digit3') setGear('3');
   if (e.code === 'Digit4') setGear('4');
   if (e.code === 'KeyV') setGear('R');
+  if (e.code === 'KeyB') setGear('P');
   if (e.code === 'KeyP') toggleCamera();
 
   if (e.code === 'KeyC') {
@@ -425,6 +456,7 @@ setupTouchControls({
   lights: toggleLights,
   time: toggleDayNight,
   camera: toggleCamera,
+  spotter: toggleSpotter,
   service: serviceAtBaseCamp,
   reset: () => resetToPreviousStage(),
   menu: returnToMenu,
@@ -436,6 +468,7 @@ document.getElementById('btn-drive')?.addEventListener('click', cycleDriveMode);
 document.getElementById('btn-diff')?.addEventListener('click', toggleDiffLock);
 document.getElementById('btn-winch')?.addEventListener('click', toggleWinch);
 document.getElementById('btn-reset-stage')?.addEventListener('click', () => resetToPreviousStage());
+document.getElementById('btn-spotter')?.addEventListener('click', toggleSpotter);
 document.getElementById('btn-camera')?.addEventListener('click', toggleCamera);
 document.getElementById('btn-menu')?.addEventListener('click', returnToMenu);
 document.getElementById('btn-result-menu')?.addEventListener('click', returnToMenu);

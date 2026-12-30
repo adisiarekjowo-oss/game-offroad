@@ -104,6 +104,12 @@
           </div>
           <button type="button" id="vitals-toggle" class="panel-toggle" aria-label="Kecilkan indikator">−</button>
         </div>
+        <div id="supplies" aria-label="Perbekalan">
+          <span>BAN <b id="supply-tire">4</b></span>
+          <span>PART <b id="supply-engine">3</b></span>
+          <span>JERIKEN <b id="supply-fuel">3</b></span>
+        </div>
+        <div id="car-alert" role="status"></div>
         <div class="row small">
         
           <span id="winch-status" class="muted">Winch: OFF</span>
@@ -147,6 +153,8 @@
 
       <!-- Bawah Tengah: Notifikasi Interaksi -->
       <div id="toast" class="toast hidden"></div>
+      <div id="spotter-progress" class="hidden"><span></span><div><i></i></div></div>
+      <div id="spotter-actions"></div>
 
       <!-- Kanan Bawah: Speedometer & Drivetrain -->
       <div class="panel bottom-right">
@@ -164,8 +172,11 @@
           <button id="btn-reset-stage" class="chip">RESET [C]</button>
           <button id="btn-menu" class="chip">MENU [ESC]</button>
         </div>
+        <div class="drivetrain-row">
+          <button id="btn-spotter" class="chip dim">SPOTTER OUT [T]</button>
+        </div>
         <div class="controls-hint">
-          WASD: Jalan • Space: Rem Tangan • G: 2WD/4H/4L • L: Diff Lock • E: Winch (klik pohon/mobil) • R: Tarik Winch • F: Servis Base Camp • C: Reset ke checkpoint terakhir • P: Ganti kamera
+          WASD: Jalan • Space: Rem Tangan • G: 2WD/4H/4L • L: Diff Lock • E: Winch (klik pohon/mobil) • R: Tarik Winch • F: Servis Base Camp • C: Reset ke checkpoint terakhir • P: Ganti kamera • B lalu T: Parkir dan turun sebagai spotter
         </div>
       </div>
     </div>

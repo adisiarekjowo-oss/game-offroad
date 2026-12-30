@@ -218,52 +218,88 @@ function billyGoatTerrainHeight(x, z) {
   return bluffClimb(z) + camber + rockNoise + cliffShelf + cliffDrop - gorges;
 }
 
+// The upper course sits past an inserted stretch, so both halves around the supply post match
+const INSERT_AT = 200;
+const INSERT_LENGTH = 226;
+const upper = (z) => z + INSERT_LENGTH;
+const shiftRange = (range) => ({ ...range, from: upper(range.from), to: upper(range.to) });
+
 // dropSide 0 is a ridge that falls away on both sides; tilt leans the lane toward the drop
 // Cars are 1.3-2 m wide, so halfWidth leaves only a few hand widths to spare
 const EXTREME_LEDGES = [
   { from: 87, to: 129, dropSide: 1, halfWidth: 1.15 },
   { from: 165, to: 197, dropSide: 0, halfWidth: 1.2 },
-  { from: 257, to: 301, dropSide: -1, halfWidth: 1.15, tilt: 0.12 },
-  { from: 380, to: 414, dropSide: 1, halfWidth: 1.1 },
-  { from: 433, to: 471, dropSide: 1, halfWidth: 2.1 },
-  { from: 475, to: 540, dropSide: -1, halfWidth: 1.8, tilt: 0.05 },
-  { from: 544, to: 569, dropSide: 0, halfWidth: 1.9 },
+  { from: 237, to: 277, dropSide: -1, halfWidth: 1.2, tilt: 0.08 },
+  { from: 401, to: 422, dropSide: 1, halfWidth: 1.15 },
+  ...[
+    { from: 257, to: 301, dropSide: -1, halfWidth: 1.15, tilt: 0.12 },
+    { from: 380, to: 414, dropSide: 1, halfWidth: 1.1 },
+    { from: 433, to: 471, dropSide: 1, halfWidth: 2.1 },
+    { from: 475, to: 540, dropSide: -1, halfWidth: 1.8, tilt: 0.05 },
+    { from: 544, to: 569, dropSide: 0, halfWidth: 1.9 },
+  ].map(shiftRange),
+  { from: 832, to: 857, dropSide: 1, halfWidth: 1.25 },
 ];
 const EXTREME_BRIDGES = [
-  { z: 312, length: 10, width: 3.6 },
-  { z: 330, length: 9, width: 3.2 },
+  { z: 287, length: 9, width: 3.4 },
+  { z: 303, length: 9, width: 3.2 },
+  { z: upper(312), length: 10, width: 3.6 },
+  { z: upper(330), length: 9, width: 3.2 },
 ];
 const EXTREME_MOGULS = [
   { from: 54, to: 84 },
   { from: 133, to: 159 },
-  { from: 343, to: 372 },
+  { from: 345, to: 371 },
+  { from: upper(343), to: upper(372) },
+  { from: 801, to: 829 },
 ];
-const EXTREME_ROCK_STEPS = [345, 351, 357, 363, 369, 440, 447, 454, 461];
+const EXTREME_ROCK_STEPS = [
+  207, 213, 219, 225, 231, 377, 383, 389, 395,
+  ...[345, 351, 357, 363, 369, 440, 447, 454, 461].map(upper),
+];
 // Slick stone that leans from side to side; too much speed rolls the car
 const EXTREME_ROCKS = [
-  { from: 343, to: 372, tilt: 0.26, period: 15 },
-  { from: 436, to: 468, tilt: 0.34, period: 17 },
+  { from: 204, to: 234, tilt: 0.26, period: 15 },
+  { from: 374, to: 399, tilt: 0.3, period: 16 },
+  { from: upper(343), to: upper(372), tilt: 0.26, period: 15 },
+  { from: upper(436), to: upper(468), tilt: 0.34, period: 17 },
 ];
 // Deep mud where wheels spin and the car barely moves
 const EXTREME_TRAPS = [
   { from: 55, to: 61 },
   { from: 146, to: 152 },
-  { from: 477, to: 483 },
-  { from: 510, to: 517 },
+  { from: 353, to: 359 },
+  { from: upper(477), to: upper(483) },
+  { from: upper(510), to: upper(517) },
+  { from: 812, to: 818 },
 ];
-const EXTREME_REST_Z = 209;
+const EXTREME_REST_Z = upper(209);
+const EXTREME_FINISH_Z = 865;
 const EXTREME_CLIMB = [
-  [5, 0], [20, 0.5], [48, 12], [56, 13], [84, 16], [128, 21], [134, 21], [158, 19], [164, 20],
-  [196, 26], [201, 27], [217, 27], [223, 26.5], [252, 15], [258, 15], [300, 20], [306, 20.5],
-  [318, 22], [324, 23.5], [336, 25], [342, 25.5], [372, 36], [378, 36.5], [412, 41], [420, 40], [433, 40], [470, 57], [476, 57], [540, 51], [546, 50.5], [568, 38], [576, 37.5], [640, 37.5],
+  [5, 0], [20, 0.5], [48, 12], [56, 13], [84, 16], [128, 21], [134, 21], [158, 19], [164, 20], [196, 26], [201, 27],
+  [234, 37.5], [240, 38], [276, 42.5], [281, 43], [309, 44.5], [313, 44], [341, 31], [346, 31], [371, 33], [375, 33.5],
+  [399, 42], [404, 42.5], [421, 43], [443, 43],
+  ...[
+    [223, 26.5], [252, 15], [258, 15], [300, 20], [306, 20.5], [318, 22], [324, 23.5], [336, 25], [342, 25.5], [372, 36],
+    [378, 36.5], [412, 41], [420, 40], [433, 40], [470, 57], [476, 57], [540, 51], [546, 50.5], [568, 38], [576, 37.5],
+  ].map(([z, y]) => [upper(z), y + 16]),
+  [829, 54.5], [834, 55], [857, 61], [862, 61.5], [900, 61.5],
 ];
 
-function extremeTrailX(z) {
-  const along = Math.max(5, Math.min(590, z)) - 5;
+function courseX(z) {
+  const along = Math.max(5, Math.min(660, z)) - 5;
   const calm = 1 - 0.8 * smooth01((z - 432) / 46);
   const switchbacks = 4 * smooth01((z - 474) / 18) * smooth01((548 - z) / 22) * Math.sin((z - 474) * 0.165);
+  const lastBends = 2.6 * smooth01((z - 576) / 10) * smooth01((640 - z) / 14) * Math.sin((z - 576) * 0.15);
   const sweep = 16 * Math.sin((along * Math.PI * 2) / 150) + 4.5 * Math.sin((along * Math.PI * 2) / 62 + 1);
-  return smooth01(along / 25) * sweep * calm + switchbacks;
+  return smooth01(along / 25) * sweep * calm + switchbacks + lastBends;
+}
+
+function extremeTrailX(z) {
+  const blend = smooth01((z - INSERT_AT) / INSERT_LENGTH);
+  if (blend === 0) return courseX(z);
+  if (blend === 1) return courseX(z - INSERT_LENGTH);
+  return THREE.MathUtils.lerp(courseX(z), courseX(z - INSERT_LENGTH), blend);
 }
 
 function extremeClimb(z) {
@@ -290,44 +326,59 @@ function extremeHalfWidth(z) {
   return THREE.MathUtils.lerp(4.2, halfWidth, amount) + restPad;
 }
 
-function extremeTerrainHeight(x, z) {
+const within = (z, { from, to }, ease) => smooth01((z - from) / ease) * smooth01((to - z) / ease);
+const rowCache = new Map();
+
+/** Everything about the course that only depends on z; a map build asks for each row many times */
+function extremeRow(z) {
+  const cached = rowCache.get(z);
+  if (cached) return cached;
+  if (rowCache.size > 6000) rowCache.clear();
   const routeSlope = (extremeTrailX(z + 1) - extremeTrailX(z - 1)) / 2;
   const climbSlope = (extremeClimb(z + 1) - extremeClimb(z - 1)) / 2;
   const stretch = Math.hypot(1, routeSlope);
-  const side = (x - extremeTrailX(z)) / stretch;
-  const halfWidth = extremeHalfWidth(z);
-  const { amount, dropSide, tilt } = extremeLedge(z);
+  const row = {
+    ...extremeLedge(z),
+    laneHalf: extremeHalfWidth(z),
+    trailX: extremeTrailX(z),
+    climb: extremeClimb(z),
+    stretch,
+    // Keeps the lane level across even where a diagonal trail climbs
+    benchSlope: (climbSlope * routeSlope) / stretch,
+    moguls: EXTREME_MOGULS.reduce((sum, range) => sum + 0.17 * within(z, range, 3), 0),
+    rockLean: EXTREME_ROCKS.reduce(
+      (sum, range) => sum + range.tilt * within(z, range, 4) * Math.sin(((z - range.from) * 2 * Math.PI) / range.period),
+      0
+    ),
+    trapDip: EXTREME_TRAPS.reduce((sum, range) => sum + 0.22 * within(z, range, 1.5), 0),
+    gorge: EXTREME_BRIDGES.reduce(
+      (sum, bridge) => sum + 13 * Math.exp(-Math.pow((z - bridge.z) / (bridge.length * 0.375), 4)),
+      0
+    ),
+    // Hills close off both ends of the corridor
+    endHills: 8 * smooth01((z - EXTREME_FINISH_Z - 9) / 5) + 7 * smooth01((-8 - z) / 6),
+  };
+  rowCache.set(z, row);
+  return row;
+}
 
-  // Keeps the lane level across even where a diagonal trail climbs
-  const bench = ((climbSlope * routeSlope) / stretch) * Math.max(-9, Math.min(9, side));
-  const outside = Math.max(0, Math.abs(side) - halfWidth);
+function extremeTerrainHeight(x, z) {
+  const row = extremeRow(z);
+  const { amount, dropSide, tilt, laneHalf } = row;
+  const side = (x - row.trailX) / row.stretch;
+  const inLane = Math.max(-laneHalf, Math.min(laneHalf, side));
+
+  const bench = row.benchSlope * Math.max(-9, Math.min(9, side));
+  const outside = Math.max(0, Math.abs(side) - laneHalf);
   const bank =
     1.5 * smooth01(outside / 5) +
     (0.8 * Math.sin(x * 0.23 + z * 0.11) + 0.6 * Math.cos(z * 0.19 - x * 0.07)) * smooth01(outside / 6);
   const drops = dropSide === 0 || Math.sign(side) === dropSide;
   const cliff = drops ? -18 * smooth01(outside / 3.5) : 11 * smooth01(outside / 3);
-  const lean = -tilt * amount * dropSide * Math.max(-halfWidth, Math.min(halfWidth, side));
-  const moguls = EXTREME_MOGULS.reduce(
-    (sum, { from, to }) => sum + 0.17 * smooth01((z - from) / 3) * smooth01((to - z) / 3) * Math.sin(z * 1.25 + side * 1.3),
-    0
-  );
-  const rockLean = EXTREME_ROCKS.reduce(
-    (sum, { from, to, tilt, period }) =>
-      sum + tilt * smooth01((z - from) / 4) * smooth01((to - z) / 4) * Math.sin(((z - from) * 2 * Math.PI) / period),
-    0
-  );
-  const trapDip = EXTREME_TRAPS.reduce(
-    (sum, { from, to }) => sum + 0.22 * smooth01((z - from) / 1.5) * smooth01((to - z) / 1.5),
-    0
-  );
-  const bumps = 0.06 * Math.sin(z * 1.1) + 0.04 * Math.sin(z * 2.3 + x) + moguls + rockLean * Math.max(-halfWidth, Math.min(halfWidth, side)) - trapDip;
-  const gorge = EXTREME_BRIDGES.reduce(
-    (sum, bridge) => sum + 13 * Math.exp(-Math.pow((z - bridge.z) / (bridge.length * 0.375), 4)),
-    0
-  );
-  // Hills close off both ends of the corridor
-  const endHills = 8 * smooth01((z - 586) / 5) + 7 * smooth01((-8 - z) / 6);
-  return extremeClimb(z) + bench + lean + THREE.MathUtils.lerp(bank, cliff, amount) + bumps - gorge + endHills;
+  const lean = -tilt * amount * dropSide * inLane;
+  const moguls = row.moguls * Math.sin(z * 1.25 + side * 1.3);
+  const bumps = 0.06 * Math.sin(z * 1.1) + 0.04 * Math.sin(z * 2.3 + x) + moguls + row.rockLean * inLane - row.trapDip;
+  return row.climb + bench + lean + THREE.MathUtils.lerp(bank, cliff, amount) + bumps - row.gorge + row.endHills;
 }
 
 const EXTREME_STAGES = toStages([
@@ -337,18 +388,27 @@ const EXTREME_STAGES = toStages([
   [86, 'Tebing pertama'],
   [132, 'Kubangan dalam'],
   [162, 'Punggungan sempit'],
-  [200, 'Rest area'],
-  [222, 'Turunan licin'],
-  [256, 'Tebing miring'],
-  [305, 'Dua jembatan'],
-  [340, 'Undakan terjal'],
-  [378, 'Tebing terakhir'],
-  [420, 'Kampung atas'],
-  [433, 'Tanjakan batu miring'],
-  [473, 'Kelokan lumpur'],
-  [506, 'Jebakan jurang'],
-  [543, 'Turunan maut'],
-  [577, 'Finish'],
+  [201, 'Tangga batu licin'],
+  [236, 'Tebing kiri'],
+  [280, 'Jembatan kembar'],
+  [310, 'Turunan licin'],
+  [343, 'Kubangan berbatu'],
+  [373, 'Batu miring'],
+  [400, 'Tebing sempit'],
+  [upper(200), 'Pos perbekalan'],
+  [upper(222), 'Turunan curam'],
+  [upper(256), 'Tebing miring'],
+  [upper(305), 'Dua jembatan'],
+  [upper(340), 'Undakan terjal'],
+  [upper(378), 'Tebing terbuka'],
+  [upper(420), 'Kampung atas'],
+  [upper(433), 'Tanjakan batu miring'],
+  [upper(473), 'Kelokan lumpur'],
+  [upper(506), 'Jebakan jurang'],
+  [upper(543), 'Turunan maut'],
+  [799, 'Kubangan akhir'],
+  [831, 'Tebing penutup'],
+  [EXTREME_FINISH_Z, 'Finish'],
 ]);
 
 /** Signed distance from the trail center, measured across the trail */
@@ -367,19 +427,21 @@ export const AVAILABLE_MAPS = [
     groundColorLow: 0x3c5234,
     groundColorMid: 0x4a5338,
     groundColorHigh: 0x6a665b,
-    treeCount: 4000,
-    rockCount: 130,
-    grassCount: 10500,
+    treeCount: 5800,
+    rockCount: 190,
+    grassCount: 15000,
     grassColor: 0x6f8a52,
     grassHeight: 0.7,
     routeX: extremeTrailX,
     stages: EXTREME_STAGES,
-    stageCount: 17,
-    finishZ: 577,
+    stageCount: 26,
+    finishZ: EXTREME_FINISH_Z,
     sizeX: 160,
-    sizeZ: 624,
-    zMax: 600,
-    fuelUse: 0.34,
+    sizeZ: 912,
+    zMax: 888,
+    fuelUse: 1.1,
+    // The upper half is slower, so this keeps both halves at about two refills
+    upperFuelUse: 0.9,
     bridges: EXTREME_BRIDGES,
     restArea: { z: EXTREME_REST_Z, side: 1 },
     halfWidth: extremeHalfWidth,
@@ -388,7 +450,7 @@ export const AVAILABLE_MAPS = [
     trailHeight: extremeClimb,
     corridor: 30,
     drawDistance: 150,
-    routeSamples: 1171,
+    routeSamples: 1747,
     technical: true,
     debrisZ: [65, 72, 79],
     debrisScale: 1.5,
@@ -399,21 +461,31 @@ export const AVAILABLE_MAPS = [
       { from: 92, to: 126 },
       { from: 132, to: 161 },
       { from: 168, to: 194 },
-      { from: 223, to: 254 },
-      { from: 260, to: 298 },
-      { from: 384, to: 411 },
-      { from: 474, to: 541 },
-      { from: 545, to: 567 },
+      { from: 240, to: 274 },
+      { from: 312, to: 342 },
+      { from: 345, to: 370 },
+      { from: 403, to: 420 },
+      ...[
+        { from: 223, to: 254 },
+        { from: 260, to: 298 },
+        { from: 384, to: 411 },
+        { from: 474, to: 541 },
+        { from: 545, to: 567 },
+      ].map(shiftRange),
+      { from: 800, to: 828 },
+      { from: 834, to: 855 },
     ],
     mudTraps: EXTREME_TRAPS,
     rockSections: EXTREME_ROCKS,
     villages: [
       { from: 9, to: 18, side: 1 },
       { from: 9, to: 18, side: -1 },
-      { from: 201, to: 217, side: -1 },
-      { from: 418, to: 429, side: 1 },
-      { from: 418, to: 429, side: -1 },
-      { from: 574, to: 584, side: 1 },
+      ...[
+        { from: 201, to: 217, side: -1 },
+        { from: 418, to: 429, side: 1 },
+        { from: 418, to: 429, side: -1 },
+      ].map(shiftRange),
+      { from: 862, to: 872, side: 1 },
     ],
     surfaceType: 'grass',
     routeSurfaceType: 'mud',

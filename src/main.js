@@ -36,11 +36,14 @@ import { isTouchMode, updateTouchControls } from './touch.js';
 import { updateWildlife } from './wildlife.js';
 import { showImpact, updateCrashEffects } from './crash.js';
 import { getWinchReport, updateWinch } from './winch.js';
+import { enginePower, hintSupplies, resetDamage, takeImpact, updateWear } from './damage.js';
+import { getFocus, getSpotterReport, isSpotterOut, steerSpotter, updateSpotters } from './spotter.js';
 
 const tyreTimers = {};
 let smokeTimer = 0;
 
 buildMap(AVAILABLE_MAPS[0].id);
+resetDamage();
 injectModMenuInStartScreen();
 loadCarModel(AVAILABLE_CARS[0].file);
 
@@ -48,7 +51,7 @@ const clock = new THREE.Clock();
 const prevChassisPos = new THREE.Vector3();
 let netTimer = 0;
 
-const CRASH_SPEED = 5;
+const BUMP_SPEED = 2;
 const EFFECT_SPEED = 1.4;
 let crashCooldown = 0;
 let effectCooldown = 0;
@@ -56,7 +59,7 @@ let troubleTime = 0;
 let wasInRestArea = false;
 
 chassisBody.addEventListener('collide', ({ body, contact }) => {
-  if (!state.started || state.terrainRecoveryCooldown > 0) return;
+  if (!state.started || state.terrainRecoveryCooldown > 0 || body.isSpotter) return;
   const impact = Math.abs(contact.getImpactVelocityAlongNormal());
   const point = contact.bi === chassisBody ? contact.ri : contact.rj;
   if (impact > EFFECT_SPEED && effectCooldown === 0) {
@@ -65,11 +68,9 @@ chassisBody.addEventListener('collide', ({ body, contact }) => {
   }
   // Ramming other players shoves them, but never costs anyone a clean run
   if (hitOtherCar(body, impact)) return;
-  if (state.finished || crashCooldown > 0 || impact < CRASH_SPEED) return;
-  crashCooldown = 1.5;
-  state.damageEvents += 1;
-  state.engineHealth = Math.max(0, state.engineHealth - Math.min(18, 8 + (impact - CRASH_SPEED) * 7));
-  showToast('Benturan keras! Mesin rusak.');
+  if (state.finished || crashCooldown > 0 || impact < BUMP_SPEED) return;
+  const local = new THREE.Vector3().copy(point).applyQuaternion(chassisMesh.quaternion.clone().invert());
+  crashCooldown = takeImpact(impact, local) ? 1.5 : 0.4;
 });
 
 const CALM_ROLL = 0.12;
@@ -81,6 +82,8 @@ const ROLLOVER_SPEED = 4;
 const TAIL_SLIDE = 0.56;
 const NOSE_SLIDE = 0.24;
 const WHEELSPIN_SPEED = 14;
+// Share of grip a tall gear loses at full throttle on slippery ground
+const GEAR_SLIP = { 2: 0.12, 3: 0.24, 4: 0.34 };
 let mudSlip = 0;
 let slipClock = 0;
 let steering = 0;
@@ -93,7 +96,8 @@ function updateMudSlip(dt, inMud) {
   const wet = getWeatherGrip() < 1 ? 1.15 : 1;
   // Ledges leave no room for a full slide
   const room = 1 - 0.62 * (activeMap.ledge?.(chassisBody.position.z).amount ?? 0);
-  const level = drive * (state.diffLock ? 0.9 : 1) * pressure * wet * room * (0.25 + 0.75 * state.throttle);
+  const tallGear = 1 + 1.2 * (GEAR_SLIP[state.gear] ?? 0);
+  const level = drive * (state.diffLock ? 0.9 : 1) * pressure * wet * room * tallGear * (0.25 + 0.75 * state.throttle);
   mudSlip += ((inMud ? level : 0) - mudSlip) * Math.min(1, dt * 4);
   slipClock += dt;
 
@@ -160,7 +164,7 @@ function hasFallen() {
 }
 
 /** Returns why the car needs a respawn and how long to wait first */
-function getTrouble() {
+function getTrouble(dt) {
   if (hasFallen()) return ['Jatuh ke jurang', 0.6];
   const { x, z } = chassisBody.position;
   if (activeMap.corridor && Math.abs(getTrailOffset(activeMap, x, z)) > activeMap.corridor - 4) {
@@ -170,13 +174,14 @@ function getTrouble() {
   if (chassisBody.velocity.length() > 0.8) return null;
   const { x: qx, z: qz } = chassisBody.quaternion;
   if (1 - 2 * (qx * qx + qz * qz) < 0.2) return ['Mobil terbalik', 2.5];
-  if (state.fuel <= 0) return ['Bensin habis', 2.5];
-  if (state.engineHealth <= 0) return ['Mesin mogok', 2.5];
-  return null;
+  // A spotter can still fix the car, or walk to the post for more supplies
+  const broken = state.fuel <= 0 ? 'Bensin habis' : state.engineHealth <= 0 ? 'Mesin mogok' : null;
+  if (!broken || isSpotterOut() || hintSupplies(dt)) return null;
+  return [broken, 2.5];
 }
 
 function updateRecovery(dt) {
-  const trouble = state.terrainRecoveryCooldown === 0 ? getTrouble() : null;
+  const trouble = state.terrainRecoveryCooldown === 0 ? getTrouble(dt) : null;
   troubleTime = trouble ? troubleTime + dt : 0;
   if (trouble && troubleTime >= trouble[1]) {
     troubleTime = 0;
@@ -184,17 +189,30 @@ function updateRecovery(dt) {
   }
 }
 
-function updateRestArea(dt) {
-  const inside = isInRestArea(chassisBody.position.x, chassisBody.position.z);
-  if (inside && !wasInRestArea) showToast('Rest area: berhenti di sini untuk isi bensin dan servis.', 3500);
-  wasInRestArea = inside;
-  if (!inside || chassisBody.velocity.length() > 1) return;
+const parkedAt = new THREE.Vector3();
+let parkHeld = false;
 
-  const needsService = state.fuel < 100 || state.engineHealth < 100;
-  state.fuel = Math.min(100, state.fuel + 25 * dt);
-  state.engineHealth = Math.min(100, state.engineHealth + 15 * dt);
-  state.engineTemp = Math.max(80, state.engineTemp - 8 * dt);
-  if (needsService && state.fuel === 100 && state.engineHealth === 100) showToast('Bensin penuh, mobil siap jalan!');
+/** Pins the car in gear P, since tyre friction alone lets it creep down steep mud; a hard shove frees it */
+function holdParked() {
+  const { position, velocity } = chassisBody;
+  const hold = state.gear === 'P' && !state.towAnchor && velocity.length() < 0.5;
+  if (hold && parkHeld && parkedAt.distanceTo(position) < 0.5) {
+    position.x = parkedAt.x;
+    position.z = parkedAt.z;
+    velocity.x = 0;
+    velocity.z = 0;
+  } else {
+    parkedAt.copy(position);
+  }
+  parkHeld = hold;
+}
+
+function updateRestArea() {
+  const inside = isInRestArea(chassisBody.position.x, chassisBody.position.z);
+  if (inside && !wasInRestArea && !isSpotterOut()) {
+    showToast('Pos perbekalan: parkir (P), turun sebagai spotter, lalu masuk ke titik hijau.', 4500);
+  }
+  wasInRestArea = inside;
 }
 
 function finishRun() {
@@ -242,9 +260,13 @@ function animate() {
   }
 
   const raceLocked = state.mode === 'mp' && Date.now() < state.raceStartedAt;
-  const gas = raceLocked ? 0 : keys.KeyW || keys.ArrowUp ? 1 : touchInput.gas;
-  const brakeInput = keys.KeyS || keys.ArrowDown ? 1 : touchInput.brake;
-  const steer = (keys.KeyA || keys.ArrowLeft ? 1 : 0) - (keys.KeyD || keys.ArrowRight ? 1 : 0) || touchInput.steer;
+  // On foot the same keys walk the spotter
+  const onFoot = isSpotterOut();
+  const gas = raceLocked || onFoot ? 0 : keys.KeyW || keys.ArrowUp ? 1 : touchInput.gas;
+  const brakeInput = onFoot ? 0 : keys.KeyS || keys.ArrowDown ? 1 : touchInput.brake;
+  const steer = onFoot
+    ? 0
+    : (keys.KeyA || keys.ArrowLeft ? 1 : 0) - (keys.KeyD || keys.ArrowRight ? 1 : 0) || touchInput.steer;
   const handbrake = keys.Space ? 1 : 0;
 
   const gearSpec = GEAR_SPECS[state.gear];
@@ -268,7 +290,7 @@ function animate() {
   const terrainGradeX = (getTerrainHeight(chassisBody.position.x + 1, chassisBody.position.z) - getTerrainHeight(chassisBody.position.x - 1, chassisBody.position.z)) / 2;
   const terrainGradeZ = (getTerrainHeight(chassisBody.position.x, chassisBody.position.z + 1) - getTerrainHeight(chassisBody.position.x, chassisBody.position.z - 1)) / 2;
   const uphillGrade = Math.max(0, terrainGradeX * forwardDirection.x + terrainGradeZ * forwardDirection.z);
-  const forestGearCaps = { R: 1.5, N: 0, 1: 10 / 3.6, 2: 4.5, 3: 6.5, 4: 8.5 };
+  const forestGearCaps = { P: 0, R: 1.5, N: 0, 1: 10 / 3.6, 2: 4.5, 3: 6.5, 4: 8.5 };
   const gearBaseSpeed = forestTrail ? Math.min(gearSpec.maxSpeed, forestGearCaps[state.gear]) : gearSpec.maxSpeed;
   const rangeSpeedMult = state.driveMode === '4L' ? (forestTrail ? 0.34 : 0.43) : 1;
   const gearTopSpeed = state.gear === '1' ? 10 / 3.6 : gearBaseSpeed * rangeSpeedMult;
@@ -315,7 +337,9 @@ function animate() {
   // Konsumsi bahan bakar dan suhu: beban tanjakan/lumpur menambah panas, radiator selalu membuang panas.
   if (engineReady && gas) {
     const fuelRate = state.driveMode === '4L' ? 1.1 : state.driveMode === '4H' ? 0.75 : 0.45;
-    state.fuel = Math.max(0, state.fuel - fuelRate * (activeMap.fuelUse ?? 1) * (0.2 + state.throttle * 0.8) * dt);
+    const pastPost = chassisBody.position.z > activeMap.restArea.z;
+    const thirst = (pastPost && activeMap.upperFuelUse) || (activeMap.fuelUse ?? 1);
+    state.fuel = Math.max(0, state.fuel - fuelRate * thirst * (0.2 + state.throttle * 0.8) * dt);
   }
 
   const gradeLoad = clamp01(uphillGrade / 0.65);
@@ -363,6 +387,7 @@ function animate() {
     totalDriveForce =
       Math.min(rawWheelForce * firstGearCrawlBoost, tractionLimit) *
       speedLimiter *
+      enginePower() *
       gearSpec.dir;
   }
 
@@ -391,7 +416,7 @@ function animate() {
   // After a reset the car holds on slopes until a gear is picked
   if (state.gear !== 'N') state.parked = false;
   const brakeForce = Math.max(
-    state.parked ? 65 : 0,
+    state.parked || state.gear === 'P' ? 65 : 0,
     handbrake ? 65 : 0,
     brakeInput * 42,
     engineBrake,
@@ -403,32 +428,46 @@ function animate() {
   for (const wheel of vehicle.wheelInfos) wheel.rollInfluence = rollInfluence;
 
   const weatherGrip = getWeatherGrip();
+  const slippery = inMud || onSlickRock || weatherGrip < 1;
+  const gearLoss = slippery ? (GEAR_SLIP[state.gear] ?? 0) * state.throttle : 0;
   for (let i = 0; i < 4; i++) {
-const surfaceGrip = inWater
+    const flat = state.tireFlat[i];
+    const surfaceGrip = inWater
       ? activeMap.waterGrip ?? 0.72
       : inMud
         ? activeMap.mudGrip ?? 0.55
         : 1;
     const diffGrip = state.diffLock ? 1.18 : 1;
     const pressureGrip = Math.max(0.82, Math.min(1.14, 1 + (24 - state.tirePsi[i]) * 0.012));
-    const lowRange = state.driveMode === '4L' || state.diffLock;
+    const lowRange = (state.driveMode === '4L' || state.diffLock) && gearLoss === 0;
     // Wet stone lets go when the wheels are pushed hard
     const lowestGrip = onSlickRock ? 0 : inMud ? (lowRange ? 1.05 : 0.75) : 0.9 * weatherGrip;
     const rockGrip = onSlickRock ? 0.38 : 1;
-    vehicle.wheelInfos[i].frictionSlip = Math.max(
-      lowestGrip,
-      2.6 * rockGrip * surfaceGrip * weatherGrip * diffGrip * pressureGrip
-    );
+    vehicle.wheelInfos[i].frictionSlip =
+      Math.max(lowestGrip, 2.6 * rockGrip * surfaceGrip * weatherGrip * diffGrip * pressureGrip * (1 - gearLoss)) *
+      (flat ? 0.62 : 1);
 
     const drivenWheels = state.driveMode === '2WD' ? 2 : 4;
     const isDrivenWheel = state.driveMode !== '2WD' || i >= 2;
     const f = isDrivenWheel ? totalDriveForce / drivenWheels : 0;
     vehicle.applyEngineForce(-f, i);
-    vehicle.setBrake(brakeForce, i);
+    // A flat tyre drags and pulls the car to its side
+    vehicle.setBrake(brakeForce + (flat && speedMs > 0.3 ? 3 : 0), i);
   }
 
   const sink = 0.08 * trapped.depth;
-  for (const wheel of vehicle.wheelInfos) wheel.radius = (wheel.fitRadius ?? 0.45) - sink;
+  vehicle.wheelInfos.forEach((wheel, i) => {
+    wheel.radius = (wheel.fitRadius ?? 0.45) - sink - (state.tireFlat[i] ? 0.09 : 0);
+  });
+  updateWear(dt, {
+    speed: speedMs,
+    onRock: onSlickRock,
+    inMud,
+    inTrap,
+    slip: mudSlip,
+    gradeLoad,
+    driving: engineReady && gearSpec.dir !== 0 && gas > 0,
+  });
 
   state.surfaceDrag = inTrap
     ? (state.winchPulling || state.towAnchor ? 1.5 : TRAP_DRAG)
@@ -441,7 +480,9 @@ const surfaceGrip = inWater
   updateRemotePlayers(dt);
   updateWinch(dt);
   prevChassisPos.copy(chassisMesh.position);
-  streamScenery(chassisBody.position.z);
+  streamScenery(chassisBody.position.z, getFocus().z);
+  steerSpotter();
+  holdParked();
   world.step(1 / 60, dt, 6);
   updateWildlife(dt);
 
@@ -456,7 +497,7 @@ const surfaceGrip = inWater
     }
   }
 
-  updateRestArea(dt);
+  updateRestArea();
   updateRecovery(dt);
 
   syncCar(dt, cockpitView);
@@ -506,8 +547,11 @@ const surfaceGrip = inWater
     }),
   });
 
+  updateSpotters(dt);
   // Kamera mengikuti mobil, bebas diputar dengan mouse
-  if (cockpitView) {
+  if (isSpotterOut()) {
+    // The spotter moves the camera itself
+  } else if (cockpitView) {
     const car = AVAILABLE_CARS.find(({ file }) => file === state.selectedCar);
     updateCockpitCamera(chassisMesh, car.eye, dt, {
       rpm: state.rpm,
@@ -542,6 +586,7 @@ const surfaceGrip = inWater
         spin: Math.round(wheelspin * 100) / 100,
         dir: gearSpec.dir,
         winch: getWinchReport(),
+        spotter: getSpotterReport(),
       },
     });
   }
@@ -553,7 +598,7 @@ const surfaceGrip = inWater
     hudWait = isTouchMode() ? 0.1 : 0;
   }
   updateTouchControls(dt);
-  updateSunShadow(chassisMesh.position);
+  updateSunShadow(getFocus());
   renderFrame(dt);
 }
 animate();
