@@ -219,11 +219,12 @@ function billyGoatTerrainHeight(x, z) {
 }
 
 // dropSide 0 is a ridge that falls away on both sides; tilt leans the lane toward the drop
+// Cars are 1.3-2 m wide, so halfWidth leaves only a few hand widths to spare
 const EXTREME_LEDGES = [
-  { from: 87, to: 129, dropSide: 1, halfWidth: 1.8 },
-  { from: 165, to: 197, dropSide: 0, halfWidth: 1.9 },
-  { from: 257, to: 301, dropSide: -1, halfWidth: 1.8, tilt: 0.12 },
-  { from: 380, to: 414, dropSide: 1, halfWidth: 1.7 },
+  { from: 87, to: 129, dropSide: 1, halfWidth: 1.15 },
+  { from: 165, to: 197, dropSide: 0, halfWidth: 1.2 },
+  { from: 257, to: 301, dropSide: -1, halfWidth: 1.15, tilt: 0.12 },
+  { from: 380, to: 414, dropSide: 1, halfWidth: 1.1 },
 ];
 const EXTREME_BRIDGES = [
   { z: 312, length: 10, width: 3.6 },
@@ -352,6 +353,7 @@ export const AVAILABLE_MAPS = [
     restArea: { z: EXTREME_REST_Z, side: 1 },
     halfWidth: extremeHalfWidth,
     ledge: extremeLedge,
+    ledges: EXTREME_LEDGES,
     trailHeight: extremeClimb,
     corridor: 30,
     drawDistance: 150,

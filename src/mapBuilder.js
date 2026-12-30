@@ -201,10 +201,91 @@ export function getTerrainHeight(x, z) {
   return h * (1 - campFlatten);
 }
 
+const LEDGE_CELL = 0.5;
+const LEDGE_TILE = 8;
+const LEDGE_REACH = 5;
+
+/** Coarse grid height; sinks under narrow ledges, where addLedgeTiles supplies the surface */
+function getGridHeight(x, z) {
+  const height = getTerrainHeight(x, z);
+  const onLedge = activeMap.ledges?.some(({ from, to }) => z > from + 1 && z < to - 1);
+  if (!onLedge || Math.abs(getTrailOffset(activeMap, x, z)) > LEDGE_REACH - 1.5) return height;
+  let lowest = height;
+  for (const dx of [-1, 0, 1]) {
+    for (const dz of [-1, 0, 1]) lowest = Math.min(lowest, getTerrainHeight(x + dx, z + dz));
+  }
+  return lowest - 0.1;
+}
+
 /** Trail surface height, ignoring gorges under bridges */
 export function getTrailHeight(z) {
   const x = activeMap.routeX(z);
   return activeMap.trailHeight(z) * (1 - Math.exp(-(x * x + (z - 6) ** 2) / 210));
+}
+
+/** Finer ground along the ledges, since the main grid is too coarse for a one-car lane */
+function addLedgeTiles(material) {
+  const rows = LEDGE_TILE / LEDGE_CELL + 1;
+  const color = new THREE.Color();
+  for (const { from, to } of activeMap.ledges || []) {
+    for (let zTop = to + 1; zTop > from - 1; zTop -= LEDGE_TILE) {
+      const centers = Array.from({ length: rows }, (_, row) => activeMap.routeX(zTop - row * LEDGE_CELL));
+      const xStart = Math.min(...centers) - LEDGE_REACH * 1.4;
+      const columns = Math.ceil((Math.max(...centers) + LEDGE_REACH * 1.4 - xStart) / LEDGE_CELL) + 1;
+      const heights = [];
+      const positions = [];
+      const normals = [];
+      const uvs = [];
+      const colors = [];
+      const indices = [];
+      for (let column = 0; column < columns; column++) {
+        heights.push([]);
+        for (let row = 0; row < rows; row++) {
+          const x = xStart + column * LEDGE_CELL;
+          const z = zTop - row * LEDGE_CELL;
+          const y = getTerrainHeight(x, z);
+          const slopeX = getTerrainHeight(x + 0.5, z) - getTerrainHeight(x - 0.5, z);
+          const slopeZ = getTerrainHeight(x, z + 0.5) - getTerrainHeight(x, z - 0.5);
+          const steepness = Math.hypot(slopeX, slopeZ);
+          const side = Math.abs(getTrailOffset(activeMap, x, z));
+          heights[column].push(y);
+          positions.push(x, y, z);
+          normals.push(...new THREE.Vector3(-slopeX, 1, -slopeZ).normalize().toArray());
+          uvs.push(x / 6, -z / 6);
+          color.setHex(
+            side < activeMap.halfWidth(z)
+              ? activeMap.trailColor
+              : steepness > 1.1
+                ? activeMap.groundColorHigh
+                : activeMap.groundColorMid
+          );
+          color.multiplyScalar(0.9 + 0.12 * (0.5 + 0.5 * Math.sin(x * 0.73 + z * 0.51)));
+          colors.push(color.r, color.g, color.b);
+          if (!column || !row || side > LEDGE_REACH) continue;
+          const b = column * rows + row;
+          const a = b - rows;
+          indices.push(a - 1, b - 1, a, b - 1, b, a);
+        }
+      }
+
+      const body = new CANNON.Body({ mass: 0, material: groundMat });
+      body.addShape(new CANNON.Heightfield(heights, { elementSize: LEDGE_CELL }));
+      body.position.set(xStart, 0, zTop);
+      body.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+      world.addBody(body);
+      mapPhysicsBodies.push(body);
+
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      geometry.setIndex(indices);
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.receiveShadow = true;
+      mapGroup.add(mesh);
+    }
+  }
 }
 
 export function isInRestArea(x, z) {
@@ -342,7 +423,7 @@ export function buildMap(mapId) {
     for (let j = 0; j < sizeZ; j++) {
       const wx = (i - sizeX / 2) * elemSize;
       const wz = zMax - j * elemSize;
-      matrix[i].push(getTerrainHeight(wx, wz));
+      matrix[i].push(getGridHeight(wx, wz));
     }
   }
   // cannon-es raycasts miss rows beyond a heightfield's width, so long maps use tiles
@@ -378,7 +459,7 @@ export function buildMap(mapId) {
     const worldX = vx - elemSize / 2;
     const worldZ = vz + centerZ;
     const vy = getTerrainHeight(worldX, worldZ);
-    posAttr.setY(i, vy);
+    posAttr.setY(i, activeMap.ledges ? getGridHeight(worldX, worldZ) : vy);
     uvAttr.setXY(
       i,
       (uvAttr.getX(i) * terrainWidth - terrainWidth / 2 - elemSize / 2) / 6,
@@ -476,6 +557,8 @@ export function buildMap(mapId) {
   } else {
     addTerrain(terrainGeo);
   }
+
+  addLedgeTiles(terrainMaterial);
 
   // Track surface with two tire-worn ruts, following the terrain in every biome.
   if (activeMap.routeX) {
