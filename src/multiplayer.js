@@ -3,26 +3,94 @@ import * as CANNON from 'cannon-es';
 import { io } from 'socket.io-client';
 import { AVAILABLE_CARS, state } from './state.js';
 import { clamp01 } from './maps.js';
-import { scene } from './scene.js';
+import { camera, isPhone, scene } from './scene.js';
 import { LOOSE_GROUP, chassisBody, truckMat, world } from './physics.js';
 import { activeMap, buildMap, getTerrainHeight } from './mapBuilder.js';
 import {
+  chassisMesh,
   createFallbackTruckMesh,
   NAME_TAG_HEIGHT,
   createPlayerNameTag,
   createRemoteCar,
+  createRope,
   loadCarTemplate,
+  winchMount,
 } from './vehicle.js';
 import { applyWeatherPreset } from './effects.js';
 import { renderResults, showToast, updateHUD } from './hud.js';
 import { isCleanRun, rankPlayers } from './score.js';
 import { showImpact } from './crash.js';
+import { updateTyreEffects } from './wheelSpray.js';
 
 export const otherPlayers = new Map();
+const NO_EFFECTS = { lights: false, spin: 0, dir: 0, winch: null };
 const REMOTE_RENDER_DELAY = 150;
 const REMOTE_SNAP_DISTANCE = 12;
 const BUMP_COOLDOWN = 500;
+const EFFECT_RANGE = 55;
+const WHEELSPIN_SPEED = 14;
+const WHEEL_SPOTS = [[-1, 1.35], [1, 1.35], [-1, -1.35], [1, -1.35]];
 let serverClockOffset = Infinity;
+
+// Real lights are costly, so only the nearest cars get one; every lit car shows its lamps
+const beamLights = Array.from({ length: isPhone ? 1 : 3 }, () => {
+  const light = new THREE.SpotLight(0xfff3c4, 0, 50, Math.PI / 4.6, 0.6, 1.2);
+  light.visible = false;
+  scene.add(light, light.target);
+  return light;
+});
+const lampGeometry = new THREE.CircleGeometry(0.13, 14);
+const lampMaterial = new THREE.MeshBasicMaterial({ color: 0xfff6d8 });
+
+function createLamps() {
+  const lamps = new THREE.Group();
+  for (const side of [-0.68, 0.68]) {
+    const lamp = new THREE.Mesh(lampGeometry, lampMaterial);
+    lamp.position.set(side, 0.45, 2.08);
+    lamps.add(lamp);
+  }
+  lamps.visible = false;
+  return lamps;
+}
+
+/** Puts the few real lights on the nearest cars that have theirs on */
+function updateBeamLights() {
+  const lit = [...otherPlayers.values()]
+    .filter(({ fx }) => fx.lights)
+    .sort((a, b) => a.mesh.position.distanceTo(camera.position) - b.mesh.position.distanceTo(camera.position));
+  beamLights.forEach((light, index) => {
+    const mesh = lit[index]?.mesh;
+    light.intensity = mesh ? 150 : 0;
+    if (!mesh) return;
+    light.position.set(0, 0.6, 2.2).applyQuaternion(mesh.quaternion).add(mesh.position);
+    light.target.position.set(0, -0.8, 14).applyQuaternion(mesh.quaternion).add(mesh.position);
+  });
+}
+
+/** Rope of another player, to a tree or to any car including this one */
+function updateRemoteRope({ mesh, rope, fx: { winch } }) {
+  const car = winch?.id ? (winch.id === state.socket?.id ? chassisMesh : otherPlayers.get(winch.id)?.mesh) : null;
+  if (!winch || (winch.id && !car)) {
+    rope.hide();
+    return;
+  }
+  const anchor = new THREE.Vector3(winch.x, winch.y, winch.z);
+  if (car) anchor.applyQuaternion(car.quaternion).add(car.position);
+  rope.show(winchMount(mesh, anchor), anchor);
+}
+
+function removeRemotePlayer(id) {
+  const { mesh, nameTag, rope, body } = otherPlayers.get(id);
+  scene.remove(mesh, nameTag);
+  rope.remove();
+  world.removeBody(body);
+  otherPlayers.delete(id);
+}
+
+export function clearRemotePlayers() {
+  for (const id of [...otherPlayers.keys()]) removeRemotePlayer(id);
+  for (const light of beamLights) light.visible = false;
+}
 
 export function connectMultiplayer(url, name, { weather, startGame, returnToMenu }) {
   const statusEl = document.getElementById('mp-status');
@@ -63,6 +131,7 @@ export function connectMultiplayer(url, name, { weather, startGame, returnToMenu
     if (statusEl) statusEl.textContent = `Server ${room.roomCode} · ${state.isHost ? 'HOST' : 'PEMAIN'} · maks 10 pemain`;
     state.socket = socket;
     state.mode = 'mp';
+    for (const light of beamLights) light.visible = true;
     startGame('MULTIPLAYER');
     handleRoomState(room);
   };
@@ -180,10 +249,28 @@ function addRemoteSample(player, data) {
   if (samples.length > 20) samples.shift();
 }
 
+function updateRemoteTyres({ mesh, body, fx, tyreTimers }, dt) {
+  if (mesh.position.distanceTo(camera.position) > EFFECT_RANGE) return;
+  const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(mesh.quaternion);
+  const radius = 0.42;
+  updateTyreEffects(tyreTimers, dt, {
+    position: mesh.position,
+    forward,
+    speed: forward.dot(body.velocity),
+    spin: fx.spin,
+    direction: fx.dir,
+    wheels: WHEEL_SPOTS.map(([x, z]) => {
+      const spot = new THREE.Vector3(x, -0.3, z).applyQuaternion(mesh.quaternion).add(mesh.position);
+      return { x: spot.x, y: spot.y, z: spot.z, radius };
+    }),
+  });
+}
+
 /** Draws remote cars slightly in the past, blended between two server samples */
-export function updateRemotePlayers() {
+export function updateRemotePlayers(dt) {
   const renderTime = performance.now() - serverClockOffset - REMOTE_RENDER_DELAY;
-  for (const { mesh, body, nameTag, wheels, samples } of otherPlayers.values()) {
+  for (const player of otherPlayers.values()) {
+    const { mesh, body, nameTag, wheels, samples, fx } = player;
     while (samples.length > 1 && samples[1].time <= renderTime) samples.shift();
     const [from, to] = samples;
     if (!from) continue;
@@ -213,9 +300,15 @@ export function updateRemotePlayers() {
     const travel = mesh.position.clone().sub(previous);
     if (travel.length() < REMOTE_SNAP_DISTANCE) {
       const forward = travel.dot(new THREE.Vector3(0, 0, 1).applyQuaternion(mesh.quaternion));
-      for (const { pivot, radius } of wheels) pivot.rotation.x += forward / radius;
+      const spin = fx.spin * fx.dir * WHEELSPIN_SPEED * dt;
+      for (const { pivot, radius } of wheels) pivot.rotation.x += forward / radius + spin;
     }
+    player.lamps.visible = fx.lights;
+    updateRemoteTyres(player, dt);
   }
+  // Ropes can end on another remote car, so every car has to be in place first
+  for (const player of otherPlayers.values()) updateRemoteRope(player);
+  updateBeamLights();
 }
 
 function syncRemotePlayers(players) {
@@ -231,7 +324,12 @@ function syncRemotePlayers(players) {
       world.addBody(body);
       const nameTag = createPlayerNameTag(data.name);
       scene.add(nameTag);
-      const added = { mesh, body, nameTag, name: data.name, wheels: [], samples: [], bumpUntil: 0 };
+      const lamps = createLamps();
+      mesh.add(lamps);
+      const added = {
+        mesh, body, nameTag, lamps, name: data.name, wheels: [], samples: [], bumpUntil: 0,
+        rope: createRope(), tyreTimers: {}, fx: NO_EFFECTS,
+      };
       otherPlayers.set(id, added);
 
       const carMeta = AVAILABLE_CARS.find((car) => car.file === data.car);
@@ -240,23 +338,19 @@ function syncRemotePlayers(players) {
           .then((template) => {
             const { group, wheels } = createRemoteCar(template);
             mesh.clear();
-            mesh.add(group);
+            mesh.add(group, lamps);
             added.wheels = wheels;
           })
           .catch((err) => console.error('Gagal memuat mobil pemain lain:', carMeta.file, err));
       }
     }
     const player = otherPlayers.get(id);
+    player.fx = data.fx || NO_EFFECTS;
     addRemoteSample(player, data);
   });
 
-  for (const [id, player] of otherPlayers.entries()) {
-    if (!ids.has(id)) {
-      scene.remove(player.mesh);
-      scene.remove(player.nameTag);
-      world.removeBody(player.body);
-      otherPlayers.delete(id);
-    }
+  for (const id of [...otherPlayers.keys()]) {
+    if (!ids.has(id)) removeRemotePlayer(id);
   }
 }
 

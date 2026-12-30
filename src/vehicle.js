@@ -272,8 +272,38 @@ export function loadCarModel(fileName) {
     });
 }
 
-// Winch Rope Visual
-const winchGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
-export const winchLine = new THREE.Line(winchGeo, new THREE.LineBasicMaterial({ color: 0xfacc15 }));
-winchLine.visible = false;
-scene.add(winchLine);
+const ropeGeometry = new THREE.CylinderGeometry(0.022, 0.022, 1, 6).rotateX(Math.PI / 2).translate(0, 0, 0.5);
+const ropeMaterial = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.6, emissive: 0x4a3a05 });
+const hookGeometry = new THREE.TorusGeometry(0.1, 0.035, 6, 12);
+const hookMaterial = new THREE.MeshStandardMaterial({ color: 0x9ca3af, metalness: 0.7, roughness: 0.35 });
+
+/** Winch rope with a hook at the far end, for this car or a remote one */
+export function createRope() {
+  const line = new THREE.Mesh(ropeGeometry, ropeMaterial);
+  const hook = new THREE.Mesh(hookGeometry, hookMaterial);
+  line.visible = hook.visible = false;
+  scene.add(line, hook);
+  return {
+    show(from, to) {
+      line.position.copy(from);
+      line.scale.set(1, 1, Math.max(0.01, from.distanceTo(to)));
+      line.lookAt(to);
+      hook.position.copy(to);
+      hook.quaternion.copy(line.quaternion);
+      line.visible = hook.visible = true;
+    },
+    hide() {
+      line.visible = hook.visible = false;
+    },
+    remove() {
+      scene.remove(line, hook);
+    },
+  };
+}
+
+/** The bumper that faces the anchor */
+export function winchMount(car, anchor) {
+  const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(car.quaternion);
+  const end = anchor.clone().sub(car.position).dot(forward) >= 0 ? 2.1 : -2.1;
+  return new THREE.Vector3(0, 0.05, end).applyQuaternion(car.quaternion).add(car.position);
+}

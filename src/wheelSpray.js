@@ -1,8 +1,13 @@
 import * as THREE from 'three';
 import { isPhone, scene } from './scene.js';
-import { activeMap, getTerrainHeight, snowCover } from './mapBuilder.js';
+import { clamp01 } from './maps.js';
+import { activeMap, getMudTrap, getTerrainHeight, isOnMud, snowCover } from './mapBuilder.js';
+import { getWeatherKind, spawnTireRut } from './effects.js';
+import { spawnPieces } from './crash.js';
 
 const GRAVITY = 9.8;
+const SPRAY_INTERVAL = 0.07;
+const RUT_SPACING = 0.7;
 const MAX_CLODS = isPhone ? 170 : 420;
 const MAX_DUST = isPhone ? 24 : 60;
 const MUD_COLORS = [0x3a2414, 0x4d311c, 0x5f3f25, 0x2b1a0e].map((hex) => new THREE.Color(hex));
@@ -50,7 +55,7 @@ const spread = (amount) => (Math.random() - 0.5) * amount;
  * Throws clods from one tyre, back along `away` and out to its own side.
  * surface is 'mud', 'water' or 'dirt'; power runs from 0 to 1.
  */
-export function sprayFromWheel(position, away, outward, surface, power) {
+function sprayFromWheel(position, away, outward, surface, power) {
   const wet = surface !== 'dirt';
   const count = Math.ceil((wet ? 4 : 2) * (0.4 + power) * (isPhone ? 0.6 : 1));
   for (let i = 0; i < count; i++) {
@@ -68,13 +73,57 @@ export function sprayFromWheel(position, away, outward, surface, power) {
   }
 }
 
-export function raiseDust(position, away) {
+function raiseDust(position, away) {
   color.setHex(activeMap.trailColor).lerp(new THREE.Color(0xffffff), 0.08 + snowCover.value * 0.6);
   take(dust, position, 0.7 + Math.random() * 0.8, 0.9 + Math.random() * 0.7).set(
     away.x * 0.6 + spread(0.6),
     0.35 + Math.random() * 0.4,
     away.z * 0.6 + spread(0.6)
   );
+}
+
+function getSurface(x, z) {
+  if ((activeMap.waterZones || []).some((zone) => Math.hypot(x - zone.x, z - zone.z) < zone.r)) return 'water';
+  return getMudTrap(x, z) || isOnMud(x, z) ? 'mud' : 'dirt';
+}
+
+/**
+ * Spray, dust and tyre tracks of one car, own or remote.
+ * timers keeps this car's progress; wheels run left, right, front to rear.
+ */
+export function updateTyreEffects(timers, dt, { position, forward, speed, spin, direction, wheels }) {
+  const grounded = wheels.filter(({ x, y, z, radius }) => y - radius <= getTerrainHeight(x, z) + 0.35);
+
+  timers.rut = (timers.rut || 0) + Math.abs(speed) * dt;
+  if (timers.rut >= RUT_SPACING) {
+    timers.rut = 0;
+    const yaw = Math.atan2(forward.x, forward.z);
+    // Rear wheels only: they cover the front tracks and halve the decal count
+    for (const wheel of wheels.slice(2)) {
+      if (!grounded.includes(wheel)) continue;
+      const onMud = isOnMud(wheel.x, wheel.z, 1.15);
+      if (onMud || activeMap.technical || activeMap.id === 'swamp') spawnTireRut(wheel, yaw, onMud);
+    }
+  }
+
+  const power = clamp01(Math.abs(speed) / 7 + spin * 0.55);
+  timers.spray = (timers.spray || 0) + dt;
+  if (power < 0.06 || timers.spray < SPRAY_INTERVAL) return;
+  timers.spray = 0;
+
+  const surface = getSurface(position.x, position.z);
+  const inTrap = Boolean(getMudTrap(position.x, position.z));
+  const travel = Math.abs(speed) > 0.3 ? Math.sign(speed) : direction || 1;
+  const away = forward.clone().multiplyScalar(-travel);
+  const dry = !['rain', 'storm'].includes(getWeatherKind());
+  for (const wheel of grounded) {
+    const index = wheels.indexOf(wheel);
+    const outward = new THREE.Vector3(forward.z, 0, -forward.x).multiplyScalar(index % 2 ? 1 : -1);
+    const from = new THREE.Vector3(wheel.x, wheel.y - wheel.radius * 0.7, wheel.z).addScaledVector(away, wheel.radius * 0.7);
+    if (surface !== 'dirt' || Math.random() < 0.35 + power) sprayFromWheel(from, away, outward, surface, power);
+    if (surface === 'dirt' && dry && index >= 2 && Math.random() < power) raiseDust(from, away);
+    if (inTrap && Math.random() < 0.25) spawnPieces(from, 1, [0xa57d4f, 0x8a6238, 0x6a4a2c], 4);
+  }
 }
 
 function updatePool(pool, dt, move) {

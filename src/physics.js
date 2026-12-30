@@ -75,6 +75,20 @@ const baseWheelOpts = {
 });
 vehicle.addToWorld(world);
 
+const TREE_PULL = 16500;
+// Weak enough that a handbrake on firm ground holds against it
+const CAR_PULL = 9000;
+// The drum reels in rope at this many meters per second
+const REEL_SPEED = 1.8;
+
+function pullToward(anchor, force) {
+  const { x, y, z } = anchor.clone().sub(chassisBody.position).normalize();
+  const { velocity } = chassisBody;
+  const reeling = velocity.x * x + velocity.y * y + velocity.z * z;
+  const pull = force * Math.max(0, Math.min(1, (REEL_SPEED - reeling) * 2));
+  chassisBody.applyForce(new CANNON.Vec3(x * pull, y * pull * 0.55, z * pull));
+}
+
 // Runs per physics step so these forces don't depend on frame rate
 world.addEventListener('preStep', () => {
   if (state.surfaceDrag > 0) {
@@ -84,7 +98,7 @@ world.addEventListener('preStep', () => {
     );
   }
   if (state.winchPulling && state.winchAnchor) {
-    const dir = state.winchAnchor.clone().sub(chassisBody.position).normalize();
-    chassisBody.applyForce(new CANNON.Vec3(dir.x * 16500, dir.y * 9000, dir.z * 16500));
+    pullToward(state.winchAnchor, state.winchTarget ? CAR_PULL : TREE_PULL);
   }
+  if (state.towAnchor) pullToward(state.towAnchor, CAR_PULL);
 });

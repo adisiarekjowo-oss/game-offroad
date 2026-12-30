@@ -10,6 +10,7 @@ const EMPTY_ROOM_GRACE_MS = 60000;
 const BUMP_INTERVAL_MS = 400;
 const BUMP_RANGE = 9;
 const MAX_BUMP_SPEED = 7;
+const MAX_ROPE = 34;
 const VALID_WEATHER = new Set(
   ['clear', 'hot', 'rain', 'storm', 'snow'].flatMap((kind) => ['day', 'evening', 'night'].map((time) => `${kind}-${time}`))
 );
@@ -39,6 +40,32 @@ function publicRoom(room) {
     players: Object.fromEntries(
       [...room.players.entries()].map(([id, player]) => [id, { ...player }])
     ),
+  };
+}
+
+const isPoint = (point) => ['x', 'y', 'z'].every((key) => Number.isFinite(point?.[key]));
+const clampTo = (value, limit) => Math.max(-limit, Math.min(limit, value));
+
+/** Keeps a winch only when its tree or car is within reach; car hooks are relative to that car */
+function readWinch(winch, socketId, player, room) {
+  if (!isPoint(winch)) return null;
+  const { x, y, z } = winch;
+  const pull = winch.pull === true;
+  if (winch.id == null) {
+    const near = Math.hypot(x - player.pos.x, y - player.pos.y, z - player.pos.z) <= MAX_ROPE;
+    return near ? { x, y, z, id: null, pull } : null;
+  }
+  const target = winch.id === socketId ? null : room.players.get(winch.id);
+  if (!target || Math.hypot(target.pos.x - player.pos.x, target.pos.z - player.pos.z) > MAX_ROPE) return null;
+  return { x: clampTo(x, 1.5), y: clampTo(y, 1.5), z: clampTo(z, 3), id: winch.id, pull };
+}
+
+function readEffects(fx, socketId, player, room) {
+  return {
+    lights: fx.lights === true,
+    spin: Number.isFinite(fx.spin) ? Math.max(0, Math.min(1.5, fx.spin)) : 0,
+    dir: fx.dir === -1 || fx.dir === 1 ? fx.dir : 0,
+    winch: readWinch(fx.winch, socketId, player, room),
   };
 }
 
@@ -149,6 +176,7 @@ io.on('connection', (socket) => {
     if (update.quat && ['x', 'y', 'z', 'w'].every((key) => Number.isFinite(update.quat[key]))) {
       player.quat = Object.fromEntries(['x', 'y', 'z', 'w'].map((key) => [key, update.quat[key]]));
     }
+    if (update.fx && typeof update.fx === 'object') player.fx = readEffects(update.fx, socket.id, player, room);
     // Results are final once a player has finished
     if (!player.finished) {
       if (Number.isInteger(update.stage)) player.stage = Math.max(1, Math.min(20, update.stage));

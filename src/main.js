@@ -18,29 +18,26 @@ import {
   modelHolder,
   syncCar,
   syncWheels,
-  winchLine,
 } from './vehicle.js';
 import {
   getWeatherGrip,
   getWeatherKind,
   spawnSmoke,
-  spawnTireRut,
   updateSmoke,
   updateTireRuts,
   updateWaterRipples,
   updateWeatherEffects,
 } from './effects.js';
-import { raiseDust, sprayFromWheel, updateWheelSpray } from './wheelSpray.js';
+import { updateTyreEffects, updateWheelSpray } from './wheelSpray.js';
 import { showResults, showToast, updateHUD } from './hud.js';
 import { hitOtherCar, updateRemotePlayers } from './multiplayer.js';
 import { injectModMenuInStartScreen, resetToPreviousStage } from './controls.js';
 import { updateTouchControls } from './touch.js';
 import { updateWildlife } from './wildlife.js';
-import { showImpact, spawnPieces, updateCrashEffects } from './crash.js';
+import { showImpact, updateCrashEffects } from './crash.js';
+import { getWinchReport, updateWinch } from './winch.js';
 
-const RUT_SPACING = 0.7;
-let rutDistance = 0;
-let sprayTimer = 0;
+const tyreTimers = {};
 let smokeTimer = 0;
 
 buildMap(AVAILABLE_MAPS[0].id);
@@ -134,7 +131,7 @@ function updateMudTrap(dt, inTrap, direction) {
   grip += clamp01((32 - tirePsi[0]) / 16) * 0.26;
   grip += clamp01((0.85 - throttle) / 0.35) * 0.18;
   grip += trapped.rocking * 0.45;
-  if (winchPulling) grip = 1;
+  if (winchPulling || state.towAnchor) grip = 1;
   const digging = grip < 0.5 ? throttle * 0.35 : -0.5;
   trapped.depth = clamp01(trapped.depth + digging * dt);
 
@@ -154,30 +151,6 @@ function applySteering(target, speed, dt) {
   const tail = TAIL_SLIDE * slide * (0.65 * Math.sin(slipClock * 1.7) + 0.35 * Math.sin(slipClock * 3.3 + 1));
   const nose = NOSE_SLIDE * slide * Math.sin(slipClock * 2.4 + 2);
   for (let i = 0; i < 4; i++) vehicle.setSteeringValue(i < 2 ? steering + nose : tail, i);
-}
-
-/** Mud, water or loose dirt thrown up by turning wheels */
-function updateTyreSpray(dt, forward, speed, { inMud, inWater, inTrap, direction }) {
-  const spin = state.throttle > 0.1 ? mudSlip : 0;
-  const power = clamp01(Math.abs(speed) / 7 + spin * 0.55);
-  sprayTimer += dt;
-  if (power < 0.06 || sprayTimer < 0.07) return;
-  sprayTimer = 0;
-
-  const surface = inWater ? 'water' : inMud ? 'mud' : 'dirt';
-  const travel = Math.abs(speed) > 0.3 ? Math.sign(speed) : direction || 1;
-  const away = forward.clone().multiplyScalar(-travel);
-  const dry = !['rain', 'storm'].includes(getWeatherKind());
-  vehicle.wheelInfos.forEach((wheel, index) => {
-    const { x, y, z } = wheel.worldTransform.position;
-    const radius = wheel.radius || 0.45;
-    if (y - radius > getTerrainHeight(x, z) + 0.35) return;
-    const outward = new THREE.Vector3(forward.z, 0, -forward.x).multiplyScalar(index % 2 ? 1 : -1);
-    const from = new THREE.Vector3(x, y - radius * 0.7, z).addScaledVector(away, radius * 0.7);
-    if (surface !== 'dirt' || Math.random() < 0.35 + power) sprayFromWheel(from, away, outward, surface, power);
-    if (surface === 'dirt' && dry && index >= 2 && Math.random() < power) raiseDust(from, away);
-    if (inTrap && Math.random() < 0.25) spawnPieces(from, 1, [0xa57d4f, 0x8a6238, 0x6a4a2c], 4);
-  });
 }
 
 function hasFallen() {
@@ -456,24 +429,15 @@ const surfaceGrip = inWater
   for (const wheel of vehicle.wheelInfos) wheel.radius = (wheel.fitRadius ?? 0.45) - sink;
 
   state.surfaceDrag = inTrap
-    ? (state.winchPulling ? 1.5 : TRAP_DRAG)
+    ? (state.winchPulling || state.towAnchor ? 1.5 : TRAP_DRAG)
     : inWater
     ? activeMap.waterDrag || 0
     : inMud
       ? activeMap.mudDrag || 0
       : 0;
 
-  // Winch Pull
-  state.winchPulling = Boolean(state.winchActive && keys.KeyR);
-  if (state.winchActive && state.winchAnchor) {
-    const cur = new THREE.Vector3(chassisBody.position.x, chassisBody.position.y, chassisBody.position.z);
-    const linePos = winchLine.geometry.attributes.position;
-    linePos.setXYZ(0, cur.x, cur.y + 0.4, cur.z);
-    linePos.setXYZ(1, state.winchAnchor.x, state.winchAnchor.y, state.winchAnchor.z);
-    linePos.needsUpdate = true;
-  }
-
-  updateRemotePlayers();
+  updateRemotePlayers(dt);
+  updateWinch(dt);
   prevChassisPos.copy(chassisMesh.position);
   streamScenery(chassisBody.position.z);
   world.step(1 / 60, dt, 6);
@@ -515,6 +479,7 @@ const surfaceGrip = inWater
     chassisBody.velocity.z
   );
   const forwardSpeed = velVec.dot(forwardVec);
+  const wheelspin = state.throttle > 0.1 ? mudSlip : 0;
 
   for (let i = 0; i < 4; i++) {
     const r = vehicle.wheelInfos[i].radius || 0.45;
@@ -527,25 +492,17 @@ const surfaceGrip = inWater
   }
   syncWheels();
 
-  rutDistance += Math.abs(forwardSpeed) * dt;
-  if (rutDistance >= RUT_SPACING) {
-    rutDistance = 0;
-    const yaw = Math.atan2(forwardVec.x, forwardVec.z);
-    // Rear wheels only: they cover the front tracks and halve the decal count
-    for (const i of [2, 3]) {
-      const info = vehicle.wheelInfos[i];
-      const wp = info.worldTransform.position;
-      const groundY = getTerrainHeight(wp.x, wp.z);
-      const nearGround = wp.y - (info.radius || 0.45) <= groundY + 0.35;
-      if (!info.isInContact && !nearGround) continue;
-      const onMud = isOnMud(wp.x, wp.z, 1.15);
-      if (onMud || activeMap.technical || activeMap.id === 'swamp') {
-        spawnTireRut(wp, yaw, onMud);
-      }
-    }
-  }
-
-  updateTyreSpray(dt, forwardVec, forwardSpeed, { inMud, inWater, inTrap, direction: gearSpec.dir });
+  updateTyreEffects(tyreTimers, dt, {
+    position: chassisBody.position,
+    forward: forwardVec,
+    speed: forwardSpeed,
+    spin: wheelspin,
+    direction: gearSpec.dir,
+    wheels: vehicle.wheelInfos.map(({ worldTransform, radius }) => {
+      const { x, y, z } = worldTransform.position;
+      return { x, y, z, radius: radius || 0.45 };
+    }),
+  });
 
   // Kamera mengikuti mobil, bebas diputar dengan mouse
   if (cockpitView) {
@@ -578,6 +535,12 @@ const surfaceGrip = inWater
       resets: state.resetCount,
       damageEvents: state.damageEvents,
       finished: state.finished,
+      fx: {
+        lights: state.lightsOn,
+        spin: Math.round(wheelspin * 100) / 100,
+        dir: gearSpec.dir,
+        winch: getWinchReport(),
+      },
     });
   }
 

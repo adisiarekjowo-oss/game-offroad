@@ -2,6 +2,7 @@ import { state, keys, touchInput } from './state.js';
 import { chassisBody } from './physics.js';
 import { cockpitView } from './scene.js';
 import { initEngineAudio } from './audio.js';
+import { isAimingWinch } from './winch.js';
 
 const GEARS = ['R', 'N', '1', '2', '3', '4'];
 const DEAD_ZONE = 0.08;
@@ -26,7 +27,7 @@ const MARKUP = `
   <div class="touch-stick" aria-label="Setir"><div class="touch-base"><div class="touch-knob"></div></div></div>
   <div class="touch-quick">
     ${button('engine', 'START MESIN', 'wide')}${button('drive', '4H')}${button('diff', 'DIFF')}
-    ${button('pull', 'TARIK WINCH', 'wide hidden')}
+    ${button('hook', 'KAITKAN', 'wide hidden')}${button('pull', 'TARIK WINCH', 'wide hidden')}
   </div>
   <div class="touch-gears">
     ${button('gearUp', '+')}<span data-label="gear">N</span>${button('gearDown', '−')}
@@ -163,7 +164,7 @@ export function setupTouchControls(actions) {
   root.addEventListener('pointerdown', (event) => {
     const name = event.target.closest('[data-touch]')?.dataset.touch;
     handlers[name]?.();
-    if (name === 'reset' || name === 'menu') drawer.classList.add('hidden');
+    if (['winch', 'reset', 'menu'].includes(name)) drawer.classList.add('hidden');
   });
   // Sound may only start once a finger lifts
   root.addEventListener('pointerup', initEngineAudio);
@@ -209,11 +210,12 @@ export function updateTouchControls() {
   setText('drive', state.driveMode);
   setText('engine', state.engineOn ? 'MATIKAN' : 'START MESIN');
   setText('time', state.mode === 'mp' ? 'CUACA' : state.isNight ? 'SIANG' : 'MALAM');
-  setText('winch', state.winchActive ? 'LEPAS WINCH' : 'WINCH');
+  setText('winch', state.winchActive ? 'LEPAS WINCH' : isAimingWinch() ? 'BATAL WINCH' : 'WINCH');
   labels.get('engine').classList.toggle('off', !state.engineOn);
   labels.get('diff').classList.toggle('active', state.diffLock);
   labels.get('lights').classList.toggle('active', state.lightsOn);
   labels.get('camera').classList.toggle('active', cockpitView);
   labels.get('more').classList.toggle('active', !root.querySelector('.touch-drawer').classList.contains('hidden'));
+  labels.get('hook').classList.toggle('hidden', !isAimingWinch());
   labels.get('pull').classList.toggle('hidden', !state.winchActive);
 }

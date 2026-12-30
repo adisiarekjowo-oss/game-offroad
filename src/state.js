@@ -47,6 +47,10 @@ export const state = {
   score: 0,
   winchActive: false,
   winchAnchor: null,
+  // Another player's car and the hook point on it, or null for a tree
+  winchTarget: null,
+  // Position of a player pulling this car
+  towAnchor: null,
   baseCamp: { x: 0, z: 6, r: 7 },
   roomPlayers: {},
   playerNameTag: null,

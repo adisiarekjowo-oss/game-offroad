@@ -1,10 +1,9 @@
-import * as THREE from 'three';
 import { AVAILABLE_CARS, GEAR_SPECS, getWeatherLabel, keys, state } from './state.js';
 import { AVAILABLE_MAPS } from './maps.js';
 import { initEngineAudio, playGearShiftSound, updateEngineAudio } from './audio.js';
 import { camera, cockpitView, controls, renderer, scene, setCockpitView } from './scene.js';
-import { chassisBody, world } from './physics.js';
-import { activeMap, buildMap, getTerrainHeight, trees } from './mapBuilder.js';
+import { chassisBody } from './physics.js';
+import { activeMap, buildMap, getTerrainHeight } from './mapBuilder.js';
 import {
   chassisMesh,
   NAME_TAG_HEIGHT,
@@ -13,13 +12,13 @@ import {
   headLightRight,
   loadCarModel,
   modelHolder,
-  winchLine,
 } from './vehicle.js';
 import { WEATHER_PRESETS, applyWeatherPreset } from './effects.js';
 import { createAnalogGaugesUI, hideResults, showToast, updateHUD } from './hud.js';
-import { connectMultiplayer, otherPlayers } from './multiplayer.js';
+import { clearRemotePlayers, connectMultiplayer } from './multiplayer.js';
 import { enterFullscreen, setupTouchControls } from './touch.js';
 import { resetWildlife } from './wildlife.js';
+import { attachHighlighted, cancelAiming, isAimingWinch, releaseWinch, toggleWinch } from './winch.js';
 
 // The Docker build serves the game and the server from one address
 const DEFAULT_SERVER_URL = import.meta.env.VITE_SAME_ORIGIN
@@ -209,34 +208,6 @@ function toggleDiffLock() {
   showToast(`Differential Lock: ${state.diffLock ? 'AKTIF' : 'NONAKTIF'}`);
 }
 
-function toggleWinch() {
-  if (state.winchActive) {
-    state.winchActive = false;
-    state.winchAnchor = null;
-    winchLine.visible = false;
-    showToast('Winch dilepas');
-    return;
-  }
-  const p = new THREE.Vector3(chassisBody.position.x, chassisBody.position.y, chassisBody.position.z);
-  let nearest = null;
-  let bestDist = 20;
-  for (const t of trees) {
-    const d = p.distanceTo(t);
-    if (d < bestDist) {
-      bestDist = d;
-      nearest = t;
-    }
-  }
-  if (nearest) {
-    state.winchActive = true;
-    state.winchAnchor = nearest.clone();
-    winchLine.visible = true;
-    showToast('Winch terkunci ke pohon! Tahan tombol tarik [R].');
-  } else {
-    showToast('Tidak ada pohon dalam jangkauan 20m!');
-  }
-}
-
 export function resetToPreviousStage(reason = 'Reset') {
   const checkpointStage = activeMap.stages[state.checkpointStageIndex] ?? null;
   const spawnZ = checkpointStage ? checkpointStage.z - 3 : 4;
@@ -258,9 +229,7 @@ export function resetToPreviousStage(reason = 'Reset') {
   state.fuel = Math.max(state.fuel, 40);
   if (state.engineHealth <= 0) state.engineHealth = 60;
   state.engineTemp = Math.min(state.engineTemp, 95);
-  state.winchActive = false;
-  state.winchAnchor = null;
-  winchLine.visible = false;
+  releaseWinch();
   state.terrainRecoveryCooldown = 2;
   showToast(
     checkpointStage
@@ -307,10 +276,8 @@ function resetRun() {
     finishedAt: 0,
     result: null,
     parked: false,
-    winchActive: false,
-    winchAnchor: null,
   });
-  winchLine.visible = false;
+  releaseWinch();
 }
 
 function getMenuWeather() {
@@ -329,12 +296,7 @@ function returnToMenu() {
     state.socket.disconnect();
     state.socket = null;
   }
-  for (const [id, player] of otherPlayers.entries()) {
-    scene.remove(player.mesh);
-    scene.remove(player.nameTag);
-    world.removeBody(player.body);
-    otherPlayers.delete(id);
-  }
+  clearRemotePlayers();
   if (state.playerNameTag) {
     scene.remove(state.playerNameTag);
     state.playerNameTag = null;
@@ -415,7 +377,10 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyC') {
     resetToPreviousStage();
   }
-  if (e.code === 'Escape') returnToMenu();
+  if (e.code === 'Escape') {
+    if (isAimingWinch()) cancelAiming();
+    else returnToMenu();
+  }
   if (e.code === 'KeyF') serviceAtBaseCamp();
 });
 
@@ -455,7 +420,8 @@ setupTouchControls({
   engine: toggleEngine,
   drive: cycleDriveMode,
   diff: toggleDiffLock,
-  winch: toggleWinch,
+  winch: () => (isAimingWinch() ? cancelAiming() : toggleWinch()),
+  hook: attachHighlighted,
   lights: toggleLights,
   time: toggleDayNight,
   camera: toggleCamera,
