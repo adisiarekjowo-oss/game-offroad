@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
+import { createMudTrapScenery } from './mudTraps.js';
 import { createVillage } from './village.js';
 import { state } from './state.js';
 import { AVAILABLE_MAPS, getTrailOffset } from './maps.js';
 import { camera, hemiLight, renderer, scene, sun } from './scene.js';
-import { chassisBody, groundMat, world } from './physics.js';
+import { LOOSE_GROUP, chassisBody, groundMat, wetWoodMat, world } from './physics.js';
 
 export const trees = [];
 const rocks = [];
@@ -298,6 +299,14 @@ export function isInRestArea(x, z) {
 export function getMudTrap(x, z) {
   const trap = activeMap.mudTraps?.find(({ from, to }) => z > from && z < to);
   return trap && Math.abs(getTrailOffset(activeMap, x, z)) < 5.5 ? trap : null;
+}
+
+/** Distance from the trail center to the log walls of a mud trap */
+const getTrapWall = (z) => Math.min(3, activeMap.halfWidth?.(z) ?? 3);
+
+export function isBypassingTrap(x, z) {
+  const trap = activeMap.mudTraps?.find(({ from, to }) => z > from && z < to);
+  return Boolean(trap) && Math.abs(getTrailOffset(activeMap, x, z)) > getTrapWall(z) + 0.6;
 }
 
 export function isOnSlickRock(z) {
@@ -655,21 +664,25 @@ export function buildMap(mapId) {
       transparent: true, opacity: 0.86, side: THREE.DoubleSide,
       polygonOffset: true, polygonOffsetFactor: -2,
     });
-    const lanes = [-1, -0.6, -0.2, 0.2, 0.6, 1];
+    const wetLanes = [-1, -0.6, -0.2, 0.2, 0.6, 1];
+    const deepLanes = Array.from({ length: 15 }, (_, i) => (i - 7) / 7);
     const pools = [
       ...(activeMap.mudSections || []),
       ...(activeMap.mudTraps || []).map((trap) => ({ ...trap, deep: true })),
     ];
     for (const { from, to, deep } of pools) {
+      const lanes = deep ? deepLanes : wetLanes;
       const positions = [];
       const indices = [];
-      const rows = Math.ceil((to - from) * 2);
+      const rows = Math.ceil((to - from) * (deep ? 3 : 2));
       for (let row = 0; row <= rows; row++) {
         const z = from + ((to - from) * row) / rows;
         const slope = activeMap.routeX(z + 0.5) - activeMap.routeX(z - 0.5);
         const stretch = Math.hypot(1, slope);
         const taper = 0.35 + 0.65 * Math.sin((row / rows) * Math.PI) ** 0.5;
-        const width = Math.min(3.6, activeMap.halfWidth?.(z) ?? 3.6) * taper * (0.92 + 0.08 * Math.sin(z * 2.1));
+        const width = deep
+          ? getTrapWall(z) + 0.1
+          : Math.min(3.6, activeMap.halfWidth?.(z) ?? 3.6) * taper * (0.92 + 0.08 * Math.sin(z * 2.1));
         for (const lane of lanes) {
           const x = activeMap.routeX(z) + (lane * width) / stretch;
           const laneZ = z - (lane * width * slope) / stretch;
@@ -988,6 +1001,7 @@ export function buildMap(mapId) {
     activeMap.mudZones.forEach((zone, index) => {
       const z = zone.z + (index % 2 === 0 ? 1.2 : -1.2);
       const x = activeMap.routeX ? activeMap.routeX(z) : zone.x;
+      if (activeMap.mudTraps?.some(({ from, to }) => z > from - 1 && z < to + 1)) return;
       const puddle = new THREE.Mesh(new THREE.CircleGeometry(1, 24), waterMat);
       puddle.rotation.x = -Math.PI / 2;
       puddle.rotation.z = (Math.random() - 0.5) * 0.1;
@@ -1087,7 +1101,7 @@ export function buildMap(mapId) {
     for (const debrisZ of activeMap.debrisZ) {
       for (let obstacleIndex = 0; obstacleIndex < 7; obstacleIndex++) {
         const z = debrisZ - 3.6 + obstacleIndex * 1.15;
-        if (activeMap.mudTraps?.some(({ from, to }) => z > from - 1.5 && z < to + 1.5)) continue;
+        if (activeMap.mudTraps?.some(({ from, to }) => z > from - 6 && z < to + 3)) continue;
         const side = (rand() - 0.5) * 5.2;
         const heading = Math.atan2(routeX(z + 0.2) - routeX(z - 0.2), 0.4);
         const x = routeX(z) + Math.cos(heading) * side;
@@ -1229,6 +1243,22 @@ export function buildMap(mapId) {
     body.position.set(x, y, z);
     body.quaternion.setFromEuler(0, heading, 0);
     addSceneryBody(body);
+  }
+  for (const trap of activeMap.mudTraps || []) {
+    const { meshes, walls } = createMudTrapScenery(trap, {
+      map: activeMap,
+      wallOffset: getTrapWall((trap.from + trap.to) / 2),
+      heightAt: getTerrainHeight,
+      rand,
+    });
+    mapGroup.add(...meshes);
+    for (const { center, half, yaw, pitch } of walls) {
+      const body = new CANNON.Body({ mass: 0, material: wetWoodMat, collisionFilterGroup: LOOSE_GROUP });
+      body.addShape(new CANNON.Box(new CANNON.Vec3(...half)));
+      body.position.copy(center);
+      body.quaternion.setFromEuler(pitch, yaw, 0, 'YXZ');
+      addSceneryBody(body);
+    }
   }
   const nearHouse = (x, z, gap) => houses.some((house) => Math.hypot(x - house.x, z - house.z) < gap);
 

@@ -5,7 +5,7 @@ export const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -9.82, 0) })
 world.broadphase = new CANNON.SAPBroadphase(world);
 world.defaultContactMaterial.friction = 0.7;
 
-// Loose things and other cars: they collide, but wheels don't treat them as ground
+// Log walls and other cars: they collide, but wheels don't treat them as ground
 export const LOOSE_GROUP = 2;
 world.rayTest = (from, to, result) =>
   world.raycastClosest(from, to, { skipBackfaces: true, collisionFilterMask: ~LOOSE_GROUP }, result);
@@ -28,10 +28,9 @@ world.addContactMaterial(
   })
 );
 
-// Loose things slide more easily than tyres, so they can be shoved aside
-export const looseMat = new CANNON.Material('loose');
-world.addContactMaterial(new CANNON.ContactMaterial(looseMat, groundMat, { friction: 0.42, restitution: 0.15 }));
-world.addContactMaterial(new CANNON.ContactMaterial(looseMat, truckMat, { friction: 0.12, restitution: 0.3 }));
+// Muddy logs are slick, so the car slides along them instead of sticking
+export const wetWoodMat = new CANNON.Material('wetWood');
+world.addContactMaterial(new CANNON.ContactMaterial(wetWoodMat, truckMat, { friction: 0.05, restitution: 0.1 }));
 
 export const chassisBody = new CANNON.Body({ mass: 850, material: truckMat });
 chassisBody.addShape(

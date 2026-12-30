@@ -7,6 +7,8 @@ const GEARS = ['R', 'N', '1', '2', '3', '4'];
 const DEAD_ZONE = 0.08;
 const labels = new Map();
 let root = null;
+let toggleLights = null;
+let wasNight = false;
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
@@ -130,6 +132,7 @@ function blockBrowserZoom() {
 
 /** Joystick, pedals and buttons for phones and tablets */
 export function setupTouchControls(actions) {
+  toggleLights = actions.lights;
   root = document.createElement('div');
   root.id = 'touch-controls';
   root.innerHTML = MARKUP;
@@ -196,6 +199,11 @@ export async function enterFullscreen() {
 
 export function updateTouchControls() {
   if (!root || !isTouchMode()) return;
+  // The lamp button sits in the drawer, so nightfall switches the lights on
+  if (state.started && state.isNight !== wasNight) {
+    wasNight = state.isNight;
+    if (wasNight && !state.lightsOn) toggleLights();
+  }
   setText('speed', String(Math.round(chassisBody.velocity.length() * 3.6)));
   setText('gear', state.gear);
   setText('drive', state.driveMode);

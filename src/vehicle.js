@@ -54,12 +54,12 @@ chassisMesh.position.copy(chassisBody.position);
 scene.add(chassisMesh);
 
 // Headlights (menghadap +Z / depan)
-export const headLightLeft = new THREE.SpotLight(0xfff3c4, 0, 42, Math.PI / 6.5, 0.45, 1.2);
+export const headLightLeft = new THREE.SpotLight(0xfff3c4, 0, 60, Math.PI / 5.2, 0.6, 1.2);
 headLightLeft.position.set(-0.68, 0.55, 1.9);
 headLightLeft.target.position.set(-0.68, -0.8, 14);
 chassisMesh.add(headLightLeft, headLightLeft.target);
 
-export const headLightRight = new THREE.SpotLight(0xfff3c4, 0, 42, Math.PI / 6.5, 0.45, 1.2);
+export const headLightRight = new THREE.SpotLight(0xfff3c4, 0, 60, Math.PI / 5.2, 0.6, 1.2);
 headLightRight.position.set(0.68, 0.55, 1.9);
 headLightRight.target.position.set(0.68, -0.8, 14);
 chassisMesh.add(headLightRight, headLightRight.target);

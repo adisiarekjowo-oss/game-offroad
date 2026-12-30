@@ -10,7 +10,7 @@ import {
 import { updateEngineAudio } from './audio.js';
 import { camera, cockpitView, controls, renderFrame, updateCockpitCamera, updateSunShadow } from './scene.js';
 import { chassisBody, vehicle, world } from './physics.js';
-import { activeMap, buildMap, getTerrainHeight, getMudTrap, getTrailHeight, isInRestArea, isOnMud, isOnSlickRock, streamScenery } from './mapBuilder.js';
+import { activeMap, buildMap, getTerrainHeight, getMudTrap, getTrailHeight, isBypassingTrap, isInRestArea, isOnMud, isOnSlickRock, streamScenery } from './mapBuilder.js';
 import {
   chassisMesh,
   loadCarModel,
@@ -23,25 +23,24 @@ import {
 import {
   getWeatherGrip,
   getWeatherKind,
-  spawnMudSpray,
   spawnSmoke,
   spawnTireRut,
-  updateMudSpray,
   updateSmoke,
   updateTireRuts,
   updateWaterRipples,
   updateWeatherEffects,
 } from './effects.js';
+import { raiseDust, sprayFromWheel, updateWheelSpray } from './wheelSpray.js';
 import { showResults, showToast, updateHUD } from './hud.js';
 import { hitOtherCar, updateRemotePlayers } from './multiplayer.js';
 import { injectModMenuInStartScreen, resetToPreviousStage } from './controls.js';
 import { updateTouchControls } from './touch.js';
-import { updateHazards } from './hazards.js';
-import { showImpact, updateCrashEffects } from './crash.js';
+import { updateWildlife } from './wildlife.js';
+import { showImpact, spawnPieces, updateCrashEffects } from './crash.js';
 
 const RUT_SPACING = 0.7;
 let rutDistance = 0;
-let mudSprayTimer = 0;
+let sprayTimer = 0;
 let smokeTimer = 0;
 
 buildMap(AVAILABLE_MAPS[0].id);
@@ -65,16 +64,21 @@ chassisBody.addEventListener('collide', ({ body, contact }) => {
   const point = contact.bi === chassisBody ? contact.ri : contact.rj;
   if (impact > EFFECT_SPEED && effectCooldown === 0) {
     effectCooldown = 0.12;
-    showImpact(new THREE.Vector3().copy(chassisBody.position).add(point), body.light ? impact * 0.6 : impact);
+    showImpact(new THREE.Vector3().copy(chassisBody.position).add(point), impact);
   }
   // Ramming other players shoves them, but never costs anyone a clean run
-  if (hitOtherCar(body, impact) || body.light) return;
+  if (hitOtherCar(body, impact)) return;
   if (state.finished || crashCooldown > 0 || impact < CRASH_SPEED) return;
   crashCooldown = 1.5;
   state.damageEvents += 1;
   state.engineHealth = Math.max(0, state.engineHealth - Math.min(18, 8 + (impact - CRASH_SPEED) * 7));
   showToast('Benturan keras! Mesin rusak.');
 });
+
+const CALM_ROLL = 0.12;
+const ROLLOVER = 2.4;
+// Meters per second where hard steering starts to get dangerous
+const ROLLOVER_SPEED = 4;
 
 // Radians the tail and nose wander at full slip
 const TAIL_SLIDE = 0.56;
@@ -152,6 +156,30 @@ function applySteering(target, speed, dt) {
   for (let i = 0; i < 4; i++) vehicle.setSteeringValue(i < 2 ? steering + nose : tail, i);
 }
 
+/** Mud, water or loose dirt thrown up by turning wheels */
+function updateTyreSpray(dt, forward, speed, { inMud, inWater, inTrap, direction }) {
+  const spin = state.throttle > 0.1 ? mudSlip : 0;
+  const power = clamp01(Math.abs(speed) / 7 + spin * 0.55);
+  sprayTimer += dt;
+  if (power < 0.06 || sprayTimer < 0.07) return;
+  sprayTimer = 0;
+
+  const surface = inWater ? 'water' : inMud ? 'mud' : 'dirt';
+  const travel = Math.abs(speed) > 0.3 ? Math.sign(speed) : direction || 1;
+  const away = forward.clone().multiplyScalar(-travel);
+  const dry = !['rain', 'storm'].includes(getWeatherKind());
+  vehicle.wheelInfos.forEach((wheel, index) => {
+    const { x, y, z } = wheel.worldTransform.position;
+    const radius = wheel.radius || 0.45;
+    if (y - radius > getTerrainHeight(x, z) + 0.35) return;
+    const outward = new THREE.Vector3(forward.z, 0, -forward.x).multiplyScalar(index % 2 ? 1 : -1);
+    const from = new THREE.Vector3(x, y - radius * 0.7, z).addScaledVector(away, radius * 0.7);
+    if (surface !== 'dirt' || Math.random() < 0.35 + power) sprayFromWheel(from, away, outward, surface, power);
+    if (surface === 'dirt' && dry && index >= 2 && Math.random() < power) raiseDust(from, away);
+    if (inTrap && Math.random() < 0.25) spawnPieces(from, 1, [0xa57d4f, 0x8a6238, 0x6a4a2c], 4);
+  });
+}
+
 function hasFallen() {
   const { x, y, z } = chassisBody.position;
   if (y < getTerrainHeight(x, z) - 0.75) return true;
@@ -165,6 +193,7 @@ function getTrouble() {
   if (activeMap.corridor && Math.abs(getTrailOffset(activeMap, x, z)) > activeMap.corridor - 4) {
     return ['Keluar jalur', 0.6];
   }
+  if (isBypassingTrap(x, z)) return ['Lumpur wajib dilewati', 0.2];
   if (chassisBody.velocity.length() > 0.8) return null;
   const { x: qx, z: qz } = chassisBody.quaternion;
   if (1 - 2 * (qx * qx + qz * qz) < 0.2) return ['Mobil terbalik', 2.5];
@@ -215,7 +244,7 @@ function animate() {
   updateCrashEffects(dt);
   state.terrainRecoveryCooldown = Math.max(0, state.terrainRecoveryCooldown - dt);
   updateWaterRipples(dt);
-  updateMudSpray(dt);
+  updateWheelSpray(dt);
   updateTireRuts(dt);
   updateWeatherEffects(dt);
 
@@ -394,6 +423,10 @@ function animate() {
     crawlSpeedBrake
   );
 
+  // Tyre grip tips the body over once a turn is taken too fast
+  const rollInfluence = CALM_ROLL + ROLLOVER * smooth01((speedMs - ROLLOVER_SPEED) / 3);
+  for (const wheel of vehicle.wheelInfos) wheel.rollInfluence = rollInfluence;
+
   const weatherGrip = getWeatherGrip();
   for (let i = 0; i < 4; i++) {
 const surfaceGrip = inWater
@@ -444,7 +477,7 @@ const surfaceGrip = inWater
   prevChassisPos.copy(chassisMesh.position);
   streamScenery(chassisBody.position.z);
   world.step(1 / 60, dt, 6);
-  updateHazards(dt);
+  updateWildlife(dt);
 
   if (!hasFallen() && Math.abs(chassisBody.position.x - activeMap.routeX(chassisBody.position.z)) < 10) {
     activeMap.stages.slice(0, -1).forEach((stage, index) => {
@@ -512,23 +545,7 @@ const surfaceGrip = inWater
     }
   }
 
-  if (inWetTerrain && (state.throttle > 0.08 || Math.abs(forwardSpeed) > 1.2)) {
-    mudSprayTimer += dt;
-    const sprayInterval = inWater ? 0.055 : 0.075 - Math.min(1, mudSlip) * 0.035;
-    if (mudSprayTimer >= sprayInterval) {
-      mudSprayTimer = 0;
-      for (let i = 0; i < 4; i++) {
-        if (Math.random() < 0.72) {
-          const wheelPos = vehicle.wheelInfos[i].worldTransform.position;
-          const sprayPos = new THREE.Vector3(wheelPos.x, wheelPos.y - 0.12, wheelPos.z);
-          const droplets = inWater ? 3 : 2;
-          for (let j = 0; j < droplets; j++) spawnMudSpray(sprayPos, inWater);
-        }
-      }
-    }
-  } else {
-    mudSprayTimer = 0;
-  }
+  updateTyreSpray(dt, forwardVec, forwardSpeed, { inMud, inWater, inTrap, direction: gearSpec.dir });
 
   // Kamera mengikuti mobil, bebas diputar dengan mouse
   if (cockpitView) {

@@ -19,7 +19,7 @@ import { WEATHER_PRESETS, applyWeatherPreset } from './effects.js';
 import { createAnalogGaugesUI, hideResults, showToast, updateHUD } from './hud.js';
 import { connectMultiplayer, otherPlayers } from './multiplayer.js';
 import { enterFullscreen, setupTouchControls } from './touch.js';
-import { resetHazards } from './hazards.js';
+import { resetWildlife } from './wildlife.js';
 
 // The Docker build serves the game and the server from one address
 const DEFAULT_SERVER_URL = import.meta.env.VITE_SAME_ORIGIN
@@ -168,7 +168,7 @@ function setGear(g) {
 
 function toggleLights() {
   state.lightsOn = !state.lightsOn;
-  const intensity = state.lightsOn ? 55 : 0;
+  const intensity = state.lightsOn ? 95 : 0;
   headLightLeft.intensity = intensity;
   headLightRight.intensity = intensity;
   showToast(`Lampu Mobil: ${state.lightsOn ? 'NYALA' : 'MATI'}`);
@@ -362,7 +362,7 @@ function returnToMenu() {
 
 function startGame(badge) {
   resetRun();
-  resetHazards();
+  resetWildlife();
   state.started = true;
   if (state.mode === 'solo') state.raceStartedAt = Date.now();
   document.getElementById('menu-overlay')?.classList.add('hidden');

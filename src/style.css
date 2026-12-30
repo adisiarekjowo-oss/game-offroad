@@ -168,7 +168,7 @@ body.touch #hud .toast {
   text-align: center; pointer-events: none;
 }
 /* The open drawer sits where messages normally appear */
-body.touch #hud:has(.touch-drawer:not(.hidden)) .toast { top: auto; bottom: calc(72px + env(safe-area-inset-bottom)); }
+body.touch #hud:has(.touch-drawer:not(.hidden)) .toast { top: auto; bottom: calc(72px + env(safe-area-inset-bottom)); max-width: 30vw; }
 
 body.touch #touch-controls { display: block; position: fixed; inset: 0; z-index: 22; pointer-events: none; }
 #touch-controls > div { position: absolute; }
@@ -226,13 +226,27 @@ body.touch #touch-controls { display: block; position: fixed; inset: 0; z-index:
 .touch-pedal.gas { height: 136px; --fill: #15803d; }
 .touch-pedal.brake { --fill: #b91c1c; }
 
+/* Two columns, so car and map choices show without scrolling */
+@media (orientation: landscape) and (max-height: 520px) {
+  body.touch #menu-overlay .menu-card {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; align-content: start;
+    width: min(860px, 96vw); max-height: 98dvh; padding: 10px 16px;
+  }
+  body.touch #menu-overlay h1 { grid-column: 1 / -1; margin: 0; font-size: 1.3rem; }
+  body.touch #menu-overlay .subtitle { display: none; }
+  body.touch #menu-overlay .input-group { margin: 0; }
+  body.touch #menu-overlay #mod-menu-box { grid-column: 2; grid-row: 2 / span 3; margin: 0 !important; }
+  body.touch #menu-overlay .menu-buttons, body.touch #menu-overlay .status-text { grid-column: 1 / -1; margin: 0; }
+  body.touch #menu-overlay .menu-buttons { bottom: -10px; padding: 6px 0; }
+}
+
 @media (orientation: portrait) {
   .touch-stick { width: 170px; height: 170px; }
   .touch-quick { bottom: calc(222px + env(safe-area-inset-bottom)); left: 12px; transform: none; justify-content: flex-start; width: 190px; }
   .touch-gears { right: calc(12px + env(safe-area-inset-right)); bottom: calc(222px + env(safe-area-inset-bottom)); grid-auto-flow: column; align-items: center; gap: 12px; }
   .touch-gears .touch-btn[data-touch="gearUp"] { order: 1; }
   .touch-drawer { top: calc(126px + env(safe-area-inset-top)); }
-  body.touch #hud:has(.touch-drawer:not(.hidden)) .toast { bottom: calc(340px + env(safe-area-inset-bottom)); }
+  body.touch #hud:has(.touch-drawer:not(.hidden)) .toast { bottom: calc(340px + env(safe-area-inset-bottom)); max-width: 86vw; }
   .touch-speed { top: calc(64px + env(safe-area-inset-top)); left: auto; right: 14px; transform: none; }
   body.touch #hud .toast { top: calc(128px + env(safe-area-inset-top)); max-width: 86vw; }
 }

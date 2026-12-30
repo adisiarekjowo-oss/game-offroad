@@ -356,16 +356,9 @@ export function getTrailOffset(map, x, z) {
   return (x - map.routeX(z)) / Math.hypot(1, (map.routeX(z + 0.5) - map.routeX(z - 0.5)));
 }
 
-// Hazards stay clear of the respawn points, 3 m before each stage
 export const AVAILABLE_MAPS = [
   {
     id: 'extreme',
-    hazards: [
-      { type: 'barrels', z: 44, side: -1 },
-      { type: 'wreck', z: 136, side: 1 },
-      { type: 'barrels', z: 155, side: 1 },
-      { type: 'wreck', z: 226, side: -1 },
-    ],
     label: 'E — Jalur Ekstrem (Lumpur, Tebing, Jurang)',
     skyColor: 0xa9bfc4,
     fogDensity: 0.02,
@@ -397,7 +390,7 @@ export const AVAILABLE_MAPS = [
     drawDistance: 150,
     routeSamples: 1171,
     technical: true,
-    debrisZ: [58, 65, 72, 79, 348],
+    debrisZ: [65, 72, 79],
     debrisScale: 1.5,
     logHeight: 0.04,
     mudSections: [
@@ -435,13 +428,9 @@ export const AVAILABLE_MAPS = [
   },
   {
     id: 'forest',
-    fuelUse: 0.75,
+    fuelUse: 0.65,
     villages: [{ from: 84, to: 96, side: 1 }],
     mudTraps: [{ from: 47, to: 50.5 }, { from: 105, to: 108.5 }],
-    hazards: [
-      { type: 'barrels', z: 62.5, side: 1 },
-      { type: 'barrels', z: 129, side: -1 },
-    ],
     label: 'D — Pyengana Jeep Track',
     skyColor: 0x9bc4e2,
     fogDensity: 0.008,
@@ -486,9 +475,6 @@ export const AVAILABLE_MAPS = [
   {
     id: 'rocky',
     villages: [{ from: 40, to: 52, side: -1 }],
-    hazards: [
-      { type: 'barrels', z: 59, side: -1 },
-    ],
     label: 'A — Rubicon Trail (Granit)',
     skyColor: 0xc2b29f,
     fogDensity: 0.009,
@@ -521,10 +507,6 @@ export const AVAILABLE_MAPS = [
   {
     id: 'desert',
     villages: [{ from: 54, to: 66, side: -1 }],
-    hazards: [
-      { type: 'barrels', z: 31, side: -1 },
-      { type: 'wreck', z: 69, side: -1 },
-    ],
     label: 'B — Munja Track (Sungai Dangkal)',
     skyColor: 0xf6d4a4,
     fogDensity: 0.006,

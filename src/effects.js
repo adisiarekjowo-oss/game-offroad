@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { getWeatherLabel, state } from './state.js';
 import { playThunder } from './audio.js';
-import { hemiLight, scene, sun } from './scene.js';
+import { camera, hemiLight, isPhone, scene, sun } from './scene.js';
 import { chassisBody } from './physics.js';
 import { activeMap, getTerrainHeight, waterRipples, snowCover } from './mapBuilder.js';
 import { chassisMesh } from './vehicle.js';
@@ -11,7 +11,6 @@ let weatherEffect = null;
 let weatherEffectPositions = null;
 let weatherEffectKind = 'clear';
 const smokeParticles = [];
-const mudParticles = [];
 const rutDecals = [];
 const MAX_RUT_DECALS = 320;
 const rutGeo = new THREE.PlaneGeometry(0.48, 0.95);
@@ -60,9 +59,6 @@ export function updateTireRuts(dt) {
 let waterRippleTime = 0;
 
 const smokeGeo = new THREE.SphereGeometry(0.16, 6, 6);
-const mudParticleGeo = new THREE.IcosahedronGeometry(0.11, 0);
-const mudParticleColors = [0x49301c, 0x684329, 0x805536, 0x9a7047, 0x69756c];
-
 export function spawnSmoke() {
   const mat = new THREE.MeshBasicMaterial({
     color: 0xd1d5db,
@@ -99,59 +95,6 @@ export function updateSmoke(dt) {
     const ratio = sp.life / sp.maxLife;
     sp.mesh.scale.setScalar(1 + ratio * 2.1);
     sp.mesh.material.opacity = (1 - ratio) * 0.45;
-  }
-}
-
-export function spawnMudSpray(position, splash = false) {
-  if (mudParticles.length >= 100) {
-    const oldest = mudParticles.shift();
-    scene.remove(oldest.mesh);
-    oldest.mesh.material.dispose();
-  }
-
-  const color = splash && Math.random() < 0.45 ? 0x788b82 : mudParticleColors[Math.floor(Math.random() * 4)];
-  const material = new THREE.MeshStandardMaterial({
-    color,
-    roughness: splash ? 0.45 : 0.9,
-    transparent: true,
-    opacity: 0.9,
-  });
-  const mesh = new THREE.Mesh(mudParticleGeo, material);
-  const scale = 0.55 + Math.random() * 1.1;
-  mesh.scale.set(scale, scale * (0.65 + Math.random() * 0.7), scale);
-  mesh.position.copy(position);
-  scene.add(mesh);
-
-  const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(chassisMesh.quaternion);
-  mudParticles.push({
-    mesh,
-    life: 0,
-    maxLife: 0.45 + Math.random() * (splash ? 0.45 : 0.65),
-    velocity: new THREE.Vector3(
-      chassisBody.velocity.x * 0.18 + (Math.random() - 0.5) * 2.2 - forward.x * (0.6 + Math.random()),
-      1.0 + Math.random() * (splash ? 3.2 : 2.0),
-      chassisBody.velocity.z * 0.18 + (Math.random() - 0.5) * 2.2 - forward.z * (0.6 + Math.random())
-    ),
-    gravity: splash ? 5.2 : 7.5,
-  });
-}
-
-export function updateMudSpray(dt) {
-  for (let i = mudParticles.length - 1; i >= 0; i--) {
-    const particle = mudParticles[i];
-    particle.life += dt;
-    if (particle.life >= particle.maxLife) {
-      scene.remove(particle.mesh);
-      particle.mesh.material.dispose();
-      mudParticles.splice(i, 1);
-      continue;
-    }
-    particle.velocity.y -= particle.gravity * dt;
-    particle.velocity.multiplyScalar(1 - dt * 0.45);
-    particle.mesh.position.addScaledVector(particle.velocity, dt);
-    const fade = 1 - particle.life / particle.maxLife;
-    particle.mesh.material.opacity = fade * 0.9;
-    particle.mesh.scale.multiplyScalar(1 + dt * 0.22);
   }
 }
 
@@ -195,7 +138,7 @@ export function applyWeatherPreset(weather, notify = false) {
   weatherEffectKind = kind;
 
   const baseSky = new THREE.Color(
-    time === 'night' ? 0x101827 : time === 'evening' ? 0xe4a36f : activeMap.skyColor
+    time === 'night' ? 0x04070d : time === 'evening' ? 0xe4a36f : activeMap.skyColor
   );
   if (rainy) baseSky.multiplyScalar((time === 'night' ? 0.62 : 0.72) * (kind === 'storm' ? 0.75 : 1));
   if (kind === 'hot' && time !== 'night') baseSky.lerp(new THREE.Color(0xffd9a0), 0.45);
@@ -203,17 +146,19 @@ export function applyWeatherPreset(weather, notify = false) {
   scene.background.copy(baseSky);
   scene.fog.color.copy(baseSky);
   scene.fog.density = activeMap.fogDensity * (rainy ? 1.35 : kind === 'snow' ? 1.2 : 1);
-  hemiLight.intensity = time === 'night' ? 0.5 : activeMap.hemiIntensity * (rainy ? 0.76 : 1);
-  sun.intensity = time === 'night' ? 0.35 : activeMap.sunIntensity * (time === 'evening' ? 0.82 : 1) * (rainy ? 0.72 : kind === 'hot' ? 1.3 : 1);
-  sun.color.setHex(time === 'evening' ? 0xffc18c : 0xfff1d6);
+  hemiLight.intensity = time === 'night' ? 0.2 : activeMap.hemiIntensity * (rainy ? 0.76 : 1);
+  sun.intensity = time === 'night' ? 0.14 : activeMap.sunIntensity * (time === 'evening' ? 0.82 : 1) * (rainy ? 0.72 : kind === 'hot' ? 1.3 : 1);
+  sun.color.setHex(time === 'night' ? 0x9db8e8 : time === 'evening' ? 0xffc18c : 0xfff1d6);
 
   snowCover.value = kind === 'snow' ? 1 : 0;
   calmSky.copy(baseSky);
   calmLight = hemiLight.intensity;
   lightningFlash = 0;
+  bolt.visible = false;
 
   if (rainy || kind === 'snow') {
-    const particleCount = kind === 'storm' ? 760 : rainy ? 460 : 300;
+    const heavy = kind === 'storm' ? 2800 : rainy ? 1700 : 300;
+    const particleCount = isPhone ? Math.round(heavy * 0.55) : heavy;
     const vertexCount = rainy ? particleCount * 2 : particleCount;
     const positions = new Float32Array(vertexCount * 3);
     for (let i = 0; i < vertexCount; i++) {
@@ -244,13 +189,46 @@ export function applyWeatherPreset(weather, notify = false) {
   updateHUD();
 }
 
+const BOLT_STEPS = 13;
+const bolt = new THREE.Mesh(
+  new THREE.BufferGeometry(),
+  new THREE.MeshBasicMaterial({ color: 0xf2f6ff, fog: false, side: THREE.DoubleSide })
+);
+bolt.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(BOLT_STEPS * 6), 3));
+bolt.geometry.setIndex(
+  Array.from({ length: BOLT_STEPS - 1 }, (_, i) => [i * 2, i * 2 + 1, i * 2 + 3, i * 2, i * 2 + 3, i * 2 + 2]).flat()
+);
+bolt.frustumCulled = false;
+bolt.visible = false;
+scene.add(bolt);
+
+/** Draws a new jagged bolt far off in the direction the camera looks */
+function strikeBolt() {
+  const view = camera.getWorldDirection(new THREE.Vector3());
+  const angle = Math.atan2(view.x, view.z) + (Math.random() - 0.5) * 0.9;
+  const position = bolt.geometry.attributes.position;
+  let sway = 0;
+  for (let i = 0; i < BOLT_STEPS; i++) {
+    const width = 0.55 * (1 - i / BOLT_STEPS) + 0.12;
+    position.setXYZ(i * 2, sway - width, 75 - i * 6.5, 0);
+    position.setXYZ(i * 2 + 1, sway + width, 75 - i * 6.5, 0);
+    sway += (Math.random() - 0.5) * 9;
+  }
+  position.needsUpdate = true;
+  bolt.position.set(camera.position.x + Math.sin(angle) * 130, camera.position.y - 6, camera.position.z + Math.cos(angle) * 130);
+  bolt.rotation.y = angle;
+}
+
 function updateLightning(dt) {
   nextLightning -= dt;
   if (nextLightning <= 0) {
-    nextLightning = 5 + Math.random() * 9;
-    lightningFlash = 1;
+    const storm = weatherEffectKind === 'storm';
+    nextLightning = storm ? 3 + Math.random() * 6 : 9 + Math.random() * 12;
+    lightningFlash = storm ? 1 : 0.7;
+    strikeBolt();
     playThunder(0.4 + Math.random() * 1.6);
   }
+  bolt.visible = lightningFlash > 0.3;
   if (lightningFlash === 0) return;
   lightningFlash = lightningFlash < 0.01 ? 0 : lightningFlash * Math.exp(-dt * 5);
   const glow = lightningFlash * FLASH_STRENGTH;
@@ -263,7 +241,7 @@ export function updateWeatherEffects(dt) {
   if (!weatherEffect || !weatherEffectPositions) return;
   const positions = weatherEffectPositions;
   const rain = weatherEffectKind !== 'snow';
-  if (weatherEffectKind === 'storm') updateLightning(dt);
+  if (rain) updateLightning(dt);
   weatherEffect.position.set(chassisBody.position.x, chassisBody.position.y - 5, chassisBody.position.z);
   if (rain) {
     for (let i = 0; i < positions.length; i += 6) {
