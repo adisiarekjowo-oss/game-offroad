@@ -79,6 +79,43 @@ for (let i = 0; i < 4; i++) {
   wheelMeshes.push(wm);
 }
 
+const DRIVER_SMOOTHING = 12;
+const smoothRotation = new THREE.Quaternion();
+const bodyInverse = new THREE.Quaternion();
+
+/** Places the visible car between physics steps; the driver view also filters suspension jitter */
+export function syncCar(dt, driverView) {
+  const { position, quaternion, previousPosition, previousQuaternion } = chassisBody;
+  const teleported =
+    previousPosition.distanceTo(position) > 1 ||
+    smoothRotation.copy(previousQuaternion).angleTo(quaternion) > 0.5;
+  if (teleported) {
+    chassisMesh.position.copy(position);
+    chassisMesh.quaternion.copy(quaternion);
+    return;
+  }
+
+  const { interpolatedPosition: target, interpolatedQuaternion } = chassisBody;
+  const blend = driverView ? 1 - Math.exp(-DRIVER_SMOOTHING * dt) : 1;
+  const nearby = chassisMesh.position.distanceTo(target) < 1;
+  const y = nearby ? THREE.MathUtils.lerp(chassisMesh.position.y, target.y, blend) : target.y;
+  chassisMesh.position.set(target.x, y, target.z);
+  chassisMesh.quaternion.slerp(smoothRotation.copy(interpolatedQuaternion), nearby ? blend : 1);
+}
+
+/** Moves the wheels along with the visible car instead of the raw physics body */
+export function syncWheels() {
+  bodyInverse.copy(chassisBody.quaternion).invert();
+  for (let i = 0; i < 4; i++) {
+    vehicle.updateWheelTransform(i);
+    const { position, quaternion } = vehicle.wheelInfos[i].worldTransform;
+    const wheel = activeWheelGroups[i] || wheelMeshes[i];
+    wheel.position.copy(position).sub(chassisBody.position).applyQuaternion(bodyInverse);
+    wheel.position.applyQuaternion(chassisMesh.quaternion).add(chassisMesh.position);
+    wheel.quaternion.copy(quaternion).premultiply(bodyInverse).premultiply(chassisMesh.quaternion);
+  }
+}
+
 const gltfLoader = new GLTFLoader();
 const WHEEL_NAMES = ['Wheel_FL', 'Wheel_FR', 'Wheel_RL', 'Wheel_RR'];
 

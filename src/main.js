@@ -12,11 +12,11 @@ import { camera, cockpitView, controls, renderer, scene, updateCockpitCamera, up
 import { chassisBody, vehicle, world } from './physics.js';
 import { activeMap, buildMap, getTerrainHeight, getTrailHeight, isInRestArea, isOnMud, streamScenery } from './mapBuilder.js';
 import {
-  activeWheelGroups,
   chassisMesh,
   loadCarModel,
   modelHolder,
-  wheelMeshes,
+  syncCar,
+  syncWheels,
   winchLine,
 } from './vehicle.js';
 import {
@@ -131,17 +131,7 @@ function animate() {
   if (!state.started) {
     chassisMesh.position.copy(chassisBody.position);
     chassisMesh.quaternion.copy(chassisBody.quaternion);
-    for (let i = 0; i < 4; i++) {
-      vehicle.updateWheelTransform(i);
-      const t = vehicle.wheelInfos[i].worldTransform;
-      if (activeWheelGroups[i]) {
-        activeWheelGroups[i].position.copy(t.position);
-        activeWheelGroups[i].quaternion.copy(t.quaternion);
-      } else {
-        wheelMeshes[i].position.copy(t.position);
-        wheelMeshes[i].quaternion.copy(t.quaternion);
-      }
-    }
+    syncWheels();
 
     const t = performance.now() * 0.00035;
     camera.position.set(
@@ -178,10 +168,9 @@ function animate() {
     chassisBody.velocity.y * forwardDirection.y +
     chassisBody.velocity.z * forwardDirection.z;
   const forestTrail = activeMap.technical && Math.abs(chassisBody.position.x - activeMap.routeX(chassisBody.position.z)) < 8;
-  const uphillDirection = new THREE.Vector3(0, 0, 1).applyQuaternion(chassisMesh.quaternion);
   const terrainGradeX = (getTerrainHeight(chassisBody.position.x + 1, chassisBody.position.z) - getTerrainHeight(chassisBody.position.x - 1, chassisBody.position.z)) / 2;
   const terrainGradeZ = (getTerrainHeight(chassisBody.position.x, chassisBody.position.z + 1) - getTerrainHeight(chassisBody.position.x, chassisBody.position.z - 1)) / 2;
-  const uphillGrade = Math.max(0, terrainGradeX * uphillDirection.x + terrainGradeZ * uphillDirection.z);
+  const uphillGrade = Math.max(0, terrainGradeX * forwardDirection.x + terrainGradeZ * forwardDirection.z);
   const forestGearCaps = { R: 1.5, N: 0, 1: 10 / 3.6, 2: 4.5, 3: 6.5, 4: 8.5 };
   const gearBaseSpeed = forestTrail ? Math.min(gearSpec.maxSpeed, forestGearCaps[state.gear]) : gearSpec.maxSpeed;
   const rangeSpeedMult = state.driveMode === '4L' ? (forestTrail ? 0.34 : 0.43) : 1;
@@ -359,15 +348,13 @@ const surfaceGrip = inWater
   updateRestArea(dt);
   updateRecovery(dt);
 
-  // Sync Chassis
-  chassisMesh.position.copy(chassisBody.position);
-  chassisMesh.quaternion.copy(chassisBody.quaternion);
+  syncCar(dt, cockpitView);
   if (state.playerNameTag) {
-    state.playerNameTag.position.set(chassisBody.position.x, chassisBody.position.y + 3.4, chassisBody.position.z);
+    state.playerNameTag.position.set(chassisMesh.position.x, chassisMesh.position.y + 3.4, chassisMesh.position.z);
   }
 
-  // Efek getaran mesin halus
-  if (engineReady) {
+  // Engine shake only looks right from outside the car
+  if (engineReady && !cockpitView) {
     const vibAmp = 0.008 + state.rpm * 0.018;
     modelHolder.position.y = Math.sin(performance.now() * 0.06) * vibAmp;
     modelHolder.position.x = Math.cos(performance.now() * 0.08) * (vibAmp * 0.6);
@@ -376,7 +363,7 @@ const surfaceGrip = inWater
   }
 
   // Sinkronisasi putaran roda langsung dari kecepatan maju/mundur aktual mobil
-  const forwardVec = new THREE.Vector3(0, 0, 1).applyQuaternion(chassisMesh.quaternion);
+  const forwardVec = new THREE.Vector3(0, 0, 1).applyQuaternion(chassisBody.quaternion);
   const velVec = new THREE.Vector3(
     chassisBody.velocity.x,
     chassisBody.velocity.y,
@@ -389,16 +376,8 @@ const surfaceGrip = inWater
     if (!handbrake && Math.abs(forwardSpeed) > 0.05) {
       vehicle.wheelInfos[i].rotation -= (forwardSpeed / r) * dt;
     }
-    vehicle.updateWheelTransform(i);
-    const t = vehicle.wheelInfos[i].worldTransform;
-    if (activeWheelGroups[i]) {
-      activeWheelGroups[i].position.copy(t.position);
-      activeWheelGroups[i].quaternion.copy(t.quaternion);
-    } else {
-      wheelMeshes[i].position.copy(t.position);
-      wheelMeshes[i].quaternion.copy(t.quaternion);
-    }
   }
+  syncWheels();
 
   rutDistance += Math.abs(forwardSpeed) * dt;
   if (rutDistance >= RUT_SPACING) {
@@ -439,7 +418,11 @@ const surfaceGrip = inWater
   // Kamera mengikuti mobil, bebas diputar dengan mouse
   if (cockpitView) {
     const car = AVAILABLE_CARS.find(({ file }) => file === state.selectedCar);
-    updateCockpitCamera(chassisMesh, car.eye);
+    updateCockpitCamera(chassisMesh, car.eye, dt, {
+      rpm: state.rpm,
+      speed: Math.abs(forwardSpeed),
+      vertical: chassisBody.velocity.y,
+    });
   } else {
     const deltaMove = chassisMesh.position.clone().sub(prevChassisPos);
     camera.position.add(deltaMove);

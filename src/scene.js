@@ -68,10 +68,30 @@ export function setCockpitView(enabled, car) {
   if (!enabled) camera.position.set(0, 4.2, -9).applyQuaternion(car.quaternion).add(car.position);
 }
 
+const head = { time: 0, distance: 0, height: 0, velocity: 0, lastVertical: 0 };
+
+/** Driver's head movement in meters: engine hum, trail texture and a soft bounce over bumps */
+function moveHead(dt, { rpm, speed, vertical }) {
+  head.time += dt;
+  head.distance += speed * dt;
+  const jolt = THREE.MathUtils.clamp(vertical - head.lastVertical, -1.5, 1.5);
+  head.lastVertical = vertical;
+  head.velocity += (-170 * head.height - 13 * head.velocity) * dt - jolt * 0.22;
+  head.height = THREE.MathUtils.clamp(head.height + head.velocity * dt, -0.04, 0.04);
+
+  const hum = rpm > 0.05 ? 0.0005 + rpm * 0.0012 : 0;
+  const texture = 0.004 * Math.min(1, speed / 4);
+  return {
+    x: hum * Math.sin(head.time * 78) + texture * Math.sin(head.distance * 3.7 + 1),
+    y: hum * Math.sin(head.time * 101) + texture * 0.7 * Math.sin(head.distance * 6.3) + head.height,
+  };
+}
+
 /** Puts the camera at the driver's eyes; dragging the mouse looks around */
-export function updateCockpitCamera(car, eye) {
-  camera.position.set(eye[0], eye[1], eye[2]).applyQuaternion(car.quaternion).add(car.position);
-  lookRotation.setFromEuler(lookEuler.set(look.pitch, look.yaw, 0));
+export function updateCockpitCamera(car, eye, dt, motion) {
+  const { x, y } = moveHead(dt, motion);
+  camera.position.set(eye[0] + x, eye[1] + y, eye[2]).applyQuaternion(car.quaternion).add(car.position);
+  lookRotation.setFromEuler(lookEuler.set(look.pitch + y * 0.25, look.yaw, x * 0.4));
   camera.quaternion.copy(car.quaternion).multiply(FACE_FORWARD).multiply(lookRotation);
 }
 
