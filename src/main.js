@@ -63,6 +63,43 @@ chassisBody.addEventListener('collide', ({ contact }) => {
   showToast('Benturan keras! Mesin rusak.');
 });
 
+// Radians the tail and nose wander at full slip
+const TAIL_SLIDE = 0.46;
+const NOSE_SLIDE = 0.2;
+const WHEELSPIN_SPEED = 14;
+let mudSlip = 0;
+let slipClock = 0;
+let steering = 0;
+let slipHintTime = 0;
+
+/** Mud slip from 0 to about 1.3: throttle, 2WD, high tyre pressure and rain make it worse */
+function updateMudSlip(dt, inMud) {
+  const drive = state.driveMode === '4L' ? 0.8 : state.driveMode === '4H' ? 1 : 1.2;
+  const pressure = 1 + (state.tirePsi[0] - 32) * 0.02;
+  const wet = getWeatherGrip() < 1 ? 1.15 : 1;
+  // Ledges leave no room for a full slide
+  const room = 1 - 0.62 * (activeMap.ledge?.(chassisBody.position.z).amount ?? 0);
+  const level = drive * (state.diffLock ? 0.9 : 1) * pressure * wet * room * (0.25 + 0.75 * state.throttle);
+  mudSlip += ((inMud ? level : 0) - mudSlip) * Math.min(1, dt * 4);
+  slipClock += dt;
+
+  slipHintTime = Math.max(0, slipHintTime - dt);
+  if (mudSlip > 0.6 && state.driveMode !== '4L' && slipHintTime === 0) {
+    slipHintTime = 30;
+    showToast('Ban selip! Lepas gas sebentar, pakai 4L [G], atau turunkan PSI.', 3500);
+  }
+}
+
+/** Turns the wheels; in mud the steering answers late and the tail steps out */
+function applySteering(target, speed, dt) {
+  const response = 1 - Math.exp(-dt * (mudSlip > 0.05 ? 14 - 8 * Math.min(1, mudSlip) : 60));
+  steering += (target - steering) * response;
+  const slide = mudSlip * Math.min(1, speed / 1.5);
+  const tail = TAIL_SLIDE * slide * (0.65 * Math.sin(slipClock * 1.7) + 0.35 * Math.sin(slipClock * 3.3 + 1));
+  const nose = NOSE_SLIDE * slide * Math.sin(slipClock * 2.4 + 2);
+  for (let i = 0; i < 4; i++) vehicle.setSteeringValue(i < 2 ? steering + nose : tail, i);
+}
+
 function hasFallen() {
   const { x, y, z } = chassisBody.position;
   if (y < getTerrainHeight(x, z) - 0.75) return true;
@@ -270,8 +307,8 @@ function animate() {
   }
 
   const steeringAtSpeed = 1 - Math.min(0.45, speedMs / 40);
-  vehicle.setSteeringValue(steer * 0.48 * steeringAtSpeed, 0);
-  vehicle.setSteeringValue(steer * 0.48 * steeringAtSpeed, 1);
+  updateMudSlip(dt, inMud);
+  applySteering(steer * 0.48 * steeringAtSpeed, speedMs, dt);
 
   const engineBrake =
     engineReady && gearSpec.dir !== 0 && gas === 0 && speedMs > 0.5
@@ -376,6 +413,9 @@ const surfaceGrip = inWater
     if (!handbrake && Math.abs(forwardSpeed) > 0.05) {
       vehicle.wheelInfos[i].rotation -= (forwardSpeed / r) * dt;
     }
+    if (state.throttle > 0.1 && (state.driveMode !== '2WD' || i >= 2)) {
+      vehicle.wheelInfos[i].rotation -= gearSpec.dir * mudSlip * WHEELSPIN_SPEED * dt;
+    }
   }
   syncWheels();
 
@@ -399,7 +439,7 @@ const surfaceGrip = inWater
 
   if (inWetTerrain && (state.throttle > 0.08 || Math.abs(forwardSpeed) > 1.2)) {
     mudSprayTimer += dt;
-    const sprayInterval = inWater ? 0.055 : 0.075;
+    const sprayInterval = inWater ? 0.055 : 0.075 - Math.min(1, mudSlip) * 0.035;
     if (mudSprayTimer >= sprayInterval) {
       mudSprayTimer = 0;
       for (let i = 0; i < 4; i++) {
