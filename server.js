@@ -12,7 +12,9 @@ const VALID_WEATHER = new Set(
 );
 const VALID_MAPS = new Set(['extreme', 'forest', 'rocky', 'desert', 'swamp']);
 const rooms = new Map();
-const httpServer = createServer();
+const httpServer = createServer((request, response) => {
+  response.writeHead(request.url === '/health' ? 200 : 404).end();
+});
 const io = new Server(httpServer, { cors: { origin: '*' }, maxHttpBufferSize: 1e5 });
 
 function makeRoomCode() {

@@ -18,6 +18,12 @@ import { WEATHER_PRESETS, applyWeatherPreset } from './effects.js';
 import { createAnalogGaugesUI, hideResults, showToast, updateHUD } from './hud.js';
 import { connectMultiplayer, otherPlayers } from './multiplayer.js';
 
+// The Docker build serves the game and the server from one address
+const DEFAULT_SERVER_URL = import.meta.env.VITE_SAME_ORIGIN
+  ? window.location.origin
+  : `http://${window.location.hostname}:3001`;
+document.getElementById('server-url').value = DEFAULT_SERVER_URL;
+
 export function injectModMenuInStartScreen() {
   const menuOverlay = document.getElementById('menu-overlay');
   if (!menuOverlay || document.getElementById('mod-menu-box')) return;
@@ -430,7 +436,7 @@ document.getElementById('btn-solo')?.addEventListener('click', () => {
 });
 document.getElementById('btn-mp')?.addEventListener('click', () => {
   state.playerName = document.getElementById('player-name')?.value || 'Driver4x4';
-  const url = document.getElementById('server-url')?.value.trim() || 'http://localhost:3001';
+  const url = document.getElementById('server-url')?.value.trim() || DEFAULT_SERVER_URL;
   connectMultiplayer(url, state.playerName, { weather: getMenuWeather(), startGame, returnToMenu });
 });
 document.getElementById('room-code')?.addEventListener('input', (event) => {

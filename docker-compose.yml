@@ -1,0 +1,23 @@
+name: game-offroad
+
+services:
+  server:
+    build:
+      context: .
+      target: server
+    init: true
+    restart: unless-stopped
+    ports:
+      # Only needed by players running the dev version with npm run dev
+      - "${SERVER_PORT:-3001}:3001"
+
+  web:
+    build:
+      context: .
+      target: web
+    restart: unless-stopped
+    depends_on:
+      server:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-8090}:80"
