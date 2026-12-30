@@ -361,17 +361,10 @@ export const AVAILABLE_MAPS = [
   {
     id: 'extreme',
     hazards: [
-      { type: 'crates', z: 24 },
       { type: 'barrels', z: 44, side: -1 },
-      { type: 'log', z: 65 },
-      { type: 'log', z: 76 },
       { type: 'wreck', z: 136, side: 1 },
-      { type: 'log', z: 142 },
       { type: 'barrels', z: 155, side: 1 },
       { type: 'wreck', z: 226, side: -1 },
-      { type: 'log', z: 240 },
-      { type: 'crates', z: 328 },
-      { type: 'crates', z: 424 },
     ],
     label: 'E — Jalur Ekstrem (Lumpur, Tebing, Jurang)',
     skyColor: 0xa9bfc4,
@@ -446,11 +439,7 @@ export const AVAILABLE_MAPS = [
     villages: [{ from: 84, to: 96, side: 1 }],
     mudTraps: [{ from: 47, to: 50.5 }, { from: 105, to: 108.5 }],
     hazards: [
-      { type: 'crates', z: 33 },
-      { type: 'log', z: 40 },
       { type: 'barrels', z: 62.5, side: 1 },
-      { type: 'crates', z: 70 },
-      { type: 'log', z: 114 },
       { type: 'barrels', z: 129, side: -1 },
     ],
     label: 'D — Pyengana Jeep Track',
@@ -498,9 +487,7 @@ export const AVAILABLE_MAPS = [
     id: 'rocky',
     villages: [{ from: 40, to: 52, side: -1 }],
     hazards: [
-      { type: 'log', z: 28 },
       { type: 'barrels', z: 59, side: -1 },
-      { type: 'log', z: 68 },
     ],
     label: 'A — Rubicon Trail (Granit)',
     skyColor: 0xc2b29f,
@@ -535,9 +522,7 @@ export const AVAILABLE_MAPS = [
     id: 'desert',
     villages: [{ from: 54, to: 66, side: -1 }],
     hazards: [
-      { type: 'crates', z: 22 },
       { type: 'barrels', z: 31, side: -1 },
-      { type: 'log', z: 40 },
       { type: 'wreck', z: 69, side: -1 },
     ],
     label: 'B — Munja Track (Sungai Dangkal)',
@@ -573,10 +558,6 @@ export const AVAILABLE_MAPS = [
   {
     id: 'swamp',
     villages: [{ from: 40, to: 49, side: -1 }],
-    hazards: [
-      { type: 'crates', z: 22 },
-      { type: 'log', z: 75 },
-    ],
     label: 'C — Billy Goat Bluff (Tebing Curam)',
     skyColor: 0x6f827c,
     fogDensity: 0.014,
