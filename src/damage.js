@@ -39,30 +39,30 @@ function wearTire(index, amount) {
   state.tireWear[index] += amount;
   if (state.tireWear[index] < state.tireLimit[index]) return;
   state.tireFlat[index] = true;
-  showToast(`Ban ${TIRE_NAMES[index]} bocor! Berhenti, gigi P, lalu turun untuk Repair Ban.`, 5000);
+  showToast(`Ban ${TIRE_NAMES[index]} bocor, mobil berhenti! Gigi P, turun, lalu Repair Ban.`, 5000);
 }
 
 function wearEngine(amount) {
   const before = state.engineHealth;
   state.engineHealth = Math.max(0, before - amount);
   if (before >= 50 && state.engineHealth < 50) {
-    showToast('Mesin rusak, tenaga turun. Gigi P, turun, lalu Repair Mesin di kap depan.', 5000);
+    showToast('Mesin mulai rusak, tenaga turun. Repair Mesin di kap depan sebelum mogok.', 5000);
   }
 }
 
 /** Wear from distance on rough ground, wheelspin, and pulling hard uphill */
 export function updateWear(dt, { speed, onRock, inMud, inTrap, slip, gradeLoad, driving }) {
   if (state.finished) return;
-  const rough = inTrap ? 0.95 : onRock ? 0.3 : inMud ? 0.145 : 0.085;
+  const rough = inTrap ? 0.7 : onRock ? 0.22 : inMud ? 0.108 : 0.063;
   const hurry = 1 + clamp01((speed - 2.8) / 4) * (onRock ? 2.5 : 1.2);
-  const spin = driving ? slip * state.throttle * 0.13 : 0;
+  const spin = driving ? slip * state.throttle * 0.1 : 0;
   const amount = (speed * rough * hurry + spin) * dt;
   for (let index = 0; index < 4; index++) wearTire(index, amount);
 
   if (!driving) return;
   const range = state.driveMode === '4L' ? 1 : 1.4;
   const strain = (GEAR_STRAIN[state.gear] ?? 1) * range;
-  const load = 0.07 + gradeLoad * 0.45 + (inTrap ? 0.5 : 0) + slip * 0.1;
+  const load = 0.095 + gradeLoad * 0.62 + (inTrap ? 0.68 : 0) + slip * 0.14;
   wearEngine(load * strain * state.throttle * dt);
 }
 
@@ -80,19 +80,34 @@ export function takeImpact(impact, { x, z }) {
 /** Tired engines lose power but can still crawl to the supply post */
 export const enginePower = () => 0.72 + 0.28 * clamp01(state.engineHealth / 50);
 
-/** Points to the spare supplies when the car can't go on; false when there are none left */
-export function hintSupplies(dt) {
-  const empty = state.fuel <= 0;
-  if (state.supplies[empty ? 'fuel' : 'engine'] <= 0) return false;
+const BREAKDOWNS = {
+  fuel: { reason: 'Bensin habis', help: 'Bensin habis, mesin mati! Gigi P, turun sebagai spotter, lalu Isi Bensin.' },
+  engine: { reason: 'Mesin mogok', help: 'Mesin mogok! Gigi P, turun sebagai spotter, lalu Repair Mesin di kap depan.' },
+  tire: { reason: 'Ban bocor', help: 'Ban bocor, mobil tidak bisa jalan. Gigi P, turun sebagai spotter, lalu Repair Ban.' },
+};
+
+/** The supply that is needed before the car can move again, or null */
+export function getBreakdown() {
+  if (state.fuel <= 0) return 'fuel';
+  if (state.engineHealth <= 0) return 'engine';
+  return state.tireFlat.some(Boolean) ? 'tire' : null;
+}
+
+export const getBreakdownReason = () => BREAKDOWNS[getBreakdown()]?.reason;
+export const engineCanRun = () => state.fuel > 0 && state.engineHealth > 0;
+
+/** Shuts off a dead engine and keeps telling the driver what to do; a flat leaves the engine on */
+export function updateBreakdown(dt, inCar) {
+  const kind = getBreakdown();
+  if (!kind) {
+    supplyHint = 0;
+    return false;
+  }
+  if (!engineCanRun()) state.engineOn = false;
   supplyHint -= dt;
-  if (supplyHint <= 0) {
+  if (inCar && supplyHint <= 0 && state.supplies[kind] > 0) {
     supplyHint = 8;
-    showToast(
-      empty
-        ? 'Bensin habis! Gigi P, turun sebagai spotter, lalu Isi Bensin.'
-        : 'Mesin mogok! Gigi P, turun, lalu Repair Mesin. Kap tidak terjangkau? Pakai RESET.',
-      5000
-    );
+    showToast(BREAKDOWNS[kind].help, 5000);
   }
   return true;
 }

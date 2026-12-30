@@ -12,7 +12,7 @@ const BUMP_RANGE = 9;
 const MAX_BUMP_SPEED = 7;
 const MAX_ROPE = 34;
 // Large enough for the longest map, in meters and stages
-const MAX_TRAIL = 1000;
+const MAX_TRAIL = 1400;
 const MAX_STAGE = 40;
 const VALID_WEATHER = new Set(
   ['clear', 'hot', 'rain', 'storm', 'snow'].flatMap((kind) => ['day', 'evening', 'night'].map((time) => `${kind}-${time}`))

@@ -151,7 +151,7 @@ export function updateHUD() {
   const alert = document.getElementById('car-alert');
   if (alert) {
     const flats = describeFlats();
-    const problems = [flats && `Ban bocor: ${flats}`, state.engineHealth < 50 && 'Mesin rusak', state.fuel < 15 && 'Bensin tipis'];
+    const problems = [flats && `Ban bocor: ${flats}`, state.engineHealth <= 0 ? 'Mesin mogok' : state.engineHealth < 50 && 'Mesin rusak', state.fuel <= 0 ? 'Bensin habis' : state.fuel < 15 && 'Bensin tipis'];
     alert.textContent = problems.filter(Boolean).join(' · ');
   }
   document.getElementById('btn-spotter')?.classList.toggle('dim', state.gear !== 'P');

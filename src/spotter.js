@@ -7,7 +7,7 @@ import { LOOSE_GROUP, chassisBody, groundMat, truckMat, vehicle, wetWoodMat, wor
 import { SUPPLY_RADIUS, activeMap, getTerrainHeight, getTrailHeight, supplyPoints } from './mapBuilder.js';
 import { getTrailOffset } from './maps.js';
 import { chassisMesh, createPlayerNameTag } from './vehicle.js';
-import { START_SUPPLIES, fixTire, isTireDamaged } from './damage.js';
+import { START_SUPPLIES, fixTire, getBreakdown, isTireDamaged } from './damage.js';
 import { showToast, updateHUD } from './hud.js';
 
 const WALK_SPEED = 4.2;
@@ -16,9 +16,12 @@ const REPAIR_SECONDS = 4;
 const REFUEL_SECONDS = 2.5;
 const RESTOCK_SECONDS = 3;
 const STEP_LIMIT = 0.9;
+const JUMP_LIMIT = 1.9;
 const VESTS = [0xf97316, 0x22c55e, 0x38bdf8, 0xfacc15, 0xf472b6];
 const DOORS = [[1.55, 0.1], [-1.55, 0.1]];
-const ENDS = [[0, -2.75], [0, 2.75]];
+const REAR = [0, -2.75];
+const FRONT = [0, 2.75];
+const ENDS = [REAR, FRONT];
 
 const spotterMat = new CANNON.Material('spotter');
 for (const other of [groundMat, truckMat, wetWoodMat, spotterMat]) {
@@ -159,27 +162,33 @@ const carGround = () =>
   vehicle.wheelInfos.reduce((sum, wheel) => sum + wheel.worldTransform.position.y - wheel.radius, 0) / 4;
 
 /** Level ground to stand on beside the car, or null over a drop or inside a tree */
-function findFooting([x, z]) {
+function findFooting([x, z], limit = STEP_LIMIT) {
   const spot = fromCarSpace(x, z);
   const ground = carGround();
   spot.y = surfaceHeight(spot.x, spot.z, ground + 3);
   const further = fromCarSpace(x * 1.2, z * 1.1);
   const edge = surfaceHeight(further.x, further.z, ground + 3);
-  return Math.abs(spot.y - ground) < STEP_LIMIT && Math.abs(edge - spot.y) < STEP_LIMIT ? spot : null;
+  return Math.abs(spot.y - ground) < limit && Math.abs(edge - spot.y) < limit ? spot : null;
 }
 
 /** Usable ways in and out: the doors, or the ends of the car where a cliff blocks both doors */
 function listExits() {
-  const usable = (spots) => spots.map(findFooting).filter(Boolean);
+  const usable = (spots, limit) => spots.map((spot) => findFooting(spot, limit)).filter(Boolean);
   const doors = usable(DOORS);
-  return doors.length ? doors : usable(ENDS);
+  if (doors.length) return doors;
+  // On a narrow ledge nobody can squeeze past the car, so they get out at the end that needs work
+  const workAhead = getBreakdown() === 'engine' || state.tireFlat[0] || state.tireFlat[1];
+  const ends = workAhead ? [FRONT, REAR] : ENDS;
+  const level = usable(ends);
+  // A broken car can't be moved to better ground, so a bigger step down is allowed
+  return level.length || !getBreakdown() ? level : usable([...DOORS, ...ends], JUMP_LIMIT);
 }
 
 /** Never empty, so nobody gets locked out when the ground around the car is bad */
 function listEntries() {
-  const doors = DOORS.map(findFooting).filter(Boolean);
+  const doors = DOORS.map((door) => findFooting(door)).filter(Boolean);
   if (doors.length === DOORS.length) return doors;
-  const reachable = [...doors, ...ENDS.map(findFooting).filter(Boolean)];
+  const reachable = [...doors, ...ENDS.map((end) => findFooting(end)).filter(Boolean)];
   return reachable.length ? reachable : [...DOORS, ...ENDS].map(([x, z]) => fromCarSpace(x, z));
 }
 
@@ -195,7 +204,7 @@ export function leaveCar() {
   }
   const [spot] = listExits();
   if (!spot) {
-    showToast('Tidak ada tempat berpijak di sekitar mobil. Geser mobil sedikit.');
+    showToast(`Tidak ada tempat berpijak di sekitar mobil. ${getBreakdown() ? 'Pakai RESET.' : 'Geser mobil sedikit.'}`);
     return false;
   }
   own = createWalker(state.playerName, VESTS[0]);
@@ -253,7 +262,7 @@ function listActions() {
     const { x, z } = vehicle.wheelInfos[index].chassisConnectionPointLocal;
     return Math.hypot(local.x - x, local.z - z);
   };
-  const tire = [0, 1, 2, 3].filter((index) => isTireDamaged(index) && tireGap(index) < 1.75).sort((a, b) => tireGap(a) - tireGap(b))[0];
+  const tire = [0, 1, 2, 3].filter((index) => isTireDamaged(index) && tireGap(index) < 1.9).sort((a, b) => tireGap(a) - tireGap(b))[0];
   if (tire !== undefined) {
     actions.push({
       id: `tire${tire}`, label: 'Repair Ban', key: '1', stock: supplies.tire,
@@ -272,7 +281,7 @@ function listActions() {
       run: () => startTask('Memperbaiki mesin', REPAIR_SECONDS, nearCar, () => {
         Object.assign(state, { engineHealth: 100, engineDamageActive: false, engineTemp: Math.min(state.engineTemp, 95) });
         spend('engine');
-        showToast('Mesin pulih 100%.');
+        showToast(state.engineOn ? 'Mesin pulih 100%.' : 'Mesin pulih 100%, siap dinyalakan lagi.');
       }),
     });
   }
@@ -284,7 +293,7 @@ function listActions() {
       run: () => startTask('Menuang jeriken', REFUEL_SECONDS, nearCar, () => {
         state.fuel = 100;
         spend('fuel');
-        showToast('Tangki penuh 100%.');
+        showToast(state.engineOn ? 'Tangki penuh 100%.' : 'Tangki penuh 100%, mesin siap dinyalakan lagi.');
       }),
     });
   }
@@ -402,6 +411,11 @@ function readWalk() {
 function limitClimb() {
   const { position } = own.body;
   own.force = WALK_FORCE;
+  // Stands firm while working, even on a slope
+  if (task && !task.point) {
+    own.force = 600;
+    return;
+  }
   const here = getTerrainHeight(position.x, position.z);
   if (position.y > here + 0.6) return;
   const slopeX = getTerrainHeight(position.x + 0.4, position.z) - getTerrainHeight(position.x - 0.4, position.z);

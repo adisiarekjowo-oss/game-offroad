@@ -235,8 +235,11 @@ function addLedgeTiles(material) {
   for (const { from, to } of activeMap.ledges || []) {
     for (let zTop = to + 1; zTop > from - 1; zTop -= LEDGE_TILE) {
       const centers = Array.from({ length: rows }, (_, row) => activeMap.routeX(zTop - row * LEDGE_CELL));
-      const xStart = Math.min(...centers) - LEDGE_REACH * 1.4;
-      const columns = Math.ceil((Math.max(...centers) + LEDGE_REACH * 1.4 - xStart) / LEDGE_CELL) + 1;
+      // Hairpins cross the grid at a slant, so the strip has to be wider there
+      const steepest = Math.max(...centers.slice(1).map((x, i) => Math.abs(x - centers[i]) / LEDGE_CELL));
+      const margin = LEDGE_REACH * Math.max(1.4, Math.hypot(1, steepest) + 0.1);
+      const xStart = Math.min(...centers) - margin;
+      const columns = Math.ceil((Math.max(...centers) + margin - xStart) / LEDGE_CELL) + 1;
       const heights = [];
       const positions = [];
       const normals = [];

@@ -36,7 +36,7 @@ import { isTouchMode, updateTouchControls } from './touch.js';
 import { updateWildlife } from './wildlife.js';
 import { showImpact, updateCrashEffects } from './crash.js';
 import { getWinchReport, updateWinch } from './winch.js';
-import { enginePower, hintSupplies, resetDamage, takeImpact, updateWear } from './damage.js';
+import { enginePower, getBreakdown, getBreakdownReason, resetDamage, takeImpact, updateBreakdown, updateWear } from './damage.js';
 import { getFocus, getSpotterReport, isSpotterOut, steerSpotter, updateSpotters } from './spotter.js';
 
 const tyreTimers = {};
@@ -83,7 +83,7 @@ const TAIL_SLIDE = 0.56;
 const NOSE_SLIDE = 0.24;
 const WHEELSPIN_SPEED = 14;
 // Share of grip a tall gear loses at full throttle on slippery ground
-const GEAR_SLIP = { 2: 0.12, 3: 0.24, 4: 0.34 };
+const GEAR_SLIP = { 2: 0.16, 3: 0.28, 4: 0.38 };
 let mudSlip = 0;
 let slipClock = 0;
 let steering = 0;
@@ -164,7 +164,7 @@ function hasFallen() {
 }
 
 /** Returns why the car needs a respawn and how long to wait first */
-function getTrouble(dt) {
+function getTrouble() {
   if (hasFallen()) return ['Jatuh ke jurang', 0.6];
   const { x, z } = chassisBody.position;
   if (activeMap.corridor && Math.abs(getTrailOffset(activeMap, x, z)) > activeMap.corridor - 4) {
@@ -175,13 +175,13 @@ function getTrouble(dt) {
   const { x: qx, z: qz } = chassisBody.quaternion;
   if (1 - 2 * (qx * qx + qz * qz) < 0.2) return ['Mobil terbalik', 2.5];
   // A spotter can still fix the car, or walk to the post for more supplies
-  const broken = state.fuel <= 0 ? 'Bensin habis' : state.engineHealth <= 0 ? 'Mesin mogok' : null;
-  if (!broken || isSpotterOut() || hintSupplies(dt)) return null;
-  return [broken, 2.5];
+  const needed = getBreakdown();
+  if (!needed || isSpotterOut() || state.supplies[needed] > 0) return null;
+  return [getBreakdownReason(), 6];
 }
 
 function updateRecovery(dt) {
-  const trouble = state.terrainRecoveryCooldown === 0 ? getTrouble(dt) : null;
+  const trouble = state.terrainRecoveryCooldown === 0 ? getTrouble() : null;
   troubleTime = trouble ? troubleTime + dt : 0;
   if (trouble && troubleTime >= trouble[1]) {
     troubleTime = 0;
@@ -192,10 +192,10 @@ function updateRecovery(dt) {
 const parkedAt = new THREE.Vector3();
 let parkHeld = false;
 
-/** Pins the car in gear P, since tyre friction alone lets it creep down steep mud; a hard shove frees it */
-function holdParked() {
+/** Pins a parked or broken-down car, since tyre friction alone lets it creep down steep mud; a hard shove frees it */
+function holdParked(broken) {
   const { position, velocity } = chassisBody;
-  const hold = state.gear === 'P' && !state.towAnchor && velocity.length() < 0.5;
+  const hold = (state.gear === 'P' || broken) && !state.towAnchor && velocity.length() < 0.5;
   if (hold && parkHeld && parkedAt.distanceTo(position) < 0.5) {
     position.x = parkedAt.x;
     position.z = parkedAt.z;
@@ -262,7 +262,8 @@ function animate() {
   const raceLocked = state.mode === 'mp' && Date.now() < state.raceStartedAt;
   // On foot the same keys walk the spotter
   const onFoot = isSpotterOut();
-  const gas = raceLocked || onFoot ? 0 : keys.KeyW || keys.ArrowUp ? 1 : touchInput.gas;
+  const broken = updateBreakdown(dt, !onFoot);
+  const gas = raceLocked || onFoot || broken ? 0 : keys.KeyW || keys.ArrowUp ? 1 : touchInput.gas;
   const brakeInput = onFoot ? 0 : keys.KeyS || keys.ArrowDown ? 1 : touchInput.brake;
   const steer = onFoot
     ? 0
@@ -417,6 +418,8 @@ function animate() {
   if (state.gear !== 'N') state.parked = false;
   const brakeForce = Math.max(
     state.parked || state.gear === 'P' ? 65 : 0,
+    // Rolls out quickly, but another player can still tow it
+    broken && !state.towAnchor ? (speedMs > 1 ? 30 : 65) : 0,
     handbrake ? 65 : 0,
     brakeInput * 42,
     engineBrake,
@@ -451,8 +454,7 @@ function animate() {
     const isDrivenWheel = state.driveMode !== '2WD' || i >= 2;
     const f = isDrivenWheel ? totalDriveForce / drivenWheels : 0;
     vehicle.applyEngineForce(-f, i);
-    // A flat tyre drags and pulls the car to its side
-    vehicle.setBrake(brakeForce + (flat && speedMs > 0.3 ? 3 : 0), i);
+    vehicle.setBrake(brakeForce, i);
   }
 
   const sink = 0.08 * trapped.depth;
@@ -482,7 +484,7 @@ function animate() {
   prevChassisPos.copy(chassisMesh.position);
   streamScenery(chassisBody.position.z, getFocus().z);
   steerSpotter();
-  holdParked();
+  holdParked(broken);
   world.step(1 / 60, dt, 6);
   updateWildlife(dt);
 

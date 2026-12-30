@@ -18,7 +18,7 @@ import { createAnalogGaugesUI, hideResults, showToast, updateHUD } from './hud.j
 import { clearRemotePlayers, connectMultiplayer } from './multiplayer.js';
 import { enterFullscreen, setupTouchControls } from './touch.js';
 import { resetWildlife } from './wildlife.js';
-import { WORN, resetDamage, tireWearRatio } from './damage.js';
+import { WORN, engineCanRun, fixTire, getBreakdownReason, resetDamage, tireWearRatio } from './damage.js';
 import { boardCar, isSpotterOut, leaveCar, pressSpotterKey } from './spotter.js';
 import { attachHighlighted, cancelAiming, isAimingWinch, releaseWinch, toggleWinch } from './winch.js';
 
@@ -121,6 +121,10 @@ function createExtraControlsUI() {
 
 function toggleEngine() {
   initEngineAudio();
+  if (!state.engineOn && !engineCanRun()) {
+    showToast(`${getBreakdownReason()}: mesin belum bisa dinyalakan. Perbaiki dulu sebagai spotter.`, 3500);
+    return;
+  }
   state.engineOn = !state.engineOn;
   if (!state.engineOn) {
     if (state.gear !== 'P') state.gear = 'N';
@@ -238,6 +242,7 @@ export function resetToPreviousStage(reason = 'Reset') {
   // Free help only for players who used up their own supplies
   if (state.supplies.fuel === 0) state.fuel = Math.max(state.fuel, 40);
   if (state.supplies.engine === 0 && state.engineHealth <= 0) state.engineHealth = 60;
+  if (state.supplies.tire === 0) state.tireFlat.forEach((flat, index) => flat && fixTire(index));
   state.engineTemp = Math.min(state.engineTemp, 95);
   releaseWinch();
   state.terrainRecoveryCooldown = 2;
