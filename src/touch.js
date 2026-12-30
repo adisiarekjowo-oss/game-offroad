@@ -5,11 +5,17 @@ import { initEngineAudio } from './audio.js';
 import { isAimingWinch } from './winch.js';
 
 const GEARS = ['R', 'N', '1', '2', '3', '4'];
-const DEAD_ZONE = 0.08;
+const STEER_IN = 3.5;
+const STEER_BACK = 7;
+const MINI_KEY = 'offroad-mini-gauges';
 const labels = new Map();
 let root = null;
 let toggleLights = null;
 let wasNight = false;
+let steerTarget = 0;
+let releaseSteering = () => {};
+let panel = null;
+let playersToggle = null;
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
@@ -24,7 +30,10 @@ const MARKUP = `
     ${button('airDown', 'PSI −')}${button('airUp', 'PSI +')}${button('service', 'SERVIS')}
     ${button('reset', 'RESET')}${button('menu', 'KE MENU')}
   </div>
-  <div class="touch-stick" aria-label="Setir"><div class="touch-base"><div class="touch-knob"></div></div></div>
+  <div class="touch-steer" role="group" aria-label="Setir">
+    <div class="touch-turn" data-turn="left" aria-label="Kiri"><svg viewBox="0 0 24 24"><path d="M15 4 7 12l8 8" /></svg></div>
+    <div class="touch-turn" data-turn="right" aria-label="Kanan"><svg viewBox="0 0 24 24"><path d="m9 4 8 8-8 8" /></svg></div>
+  </div>
   <div class="touch-quick">
     ${button('engine', 'START MESIN', 'wide')}${button('drive', '4H')}${button('diff', 'DIFF')}
     ${button('hook', 'KAITKAN', 'wide hidden')}${button('pull', 'TARIK WINCH', 'wide hidden')}
@@ -46,7 +55,7 @@ function releaseAll() {
   keys.Space = false;
   keys.KeyR = false;
   if (!root) return;
-  root.querySelector('.touch-knob').style.transform = '';
+  releaseSteering();
   root.querySelectorAll('.pressed').forEach((element) => element.classList.remove('pressed'));
   root.querySelectorAll('.touch-pedal').forEach((pedal) => pedal.style.removeProperty('--depth'));
 }
@@ -75,28 +84,90 @@ function trackFinger(element, onMove, onEnd) {
   element.addEventListener('lostpointercapture', end);
 }
 
-function setupStick() {
-  const base = root.querySelector('.touch-base');
-  const knob = root.querySelector('.touch-knob');
-  trackFinger(
-    root.querySelector('.touch-stick'),
-    (event) => {
-      const box = base.getBoundingClientRect();
-      const reach = box.width * 0.36;
-      const dx = event.clientX - box.left - box.width / 2;
-      const dy = event.clientY - box.top - box.height / 2;
-      const scale = Math.min(1, reach / (Math.hypot(dx, dy) || 1));
-      knob.style.transform = `translate(${dx * scale}px, ${dy * scale}px)`;
-      const amount = clamp(dx / reach, -1, 1);
-      const eased = Math.max(0, Math.abs(amount) - DEAD_ZONE) / (1 - DEAD_ZONE);
-      // Softer near the center for small corrections; left is positive
-      touchInput.steer = -Math.sign(amount) * eased ** 1.4;
-    },
-    () => {
-      knob.style.transform = '';
-      touchInput.steer = 0;
+/** Left and right buttons; the newest finger wins, and it may slide across to the other side */
+function setupSteering() {
+  const pad = root.querySelector('.touch-steer');
+  const [left, right] = pad.children;
+  const fingers = new Map();
+  const update = () => {
+    steerTarget = [...fingers.values()].at(-1) ?? 0;
+    left.classList.toggle('pressed', steerTarget > 0);
+    right.classList.toggle('pressed', steerTarget < 0);
+  };
+  const follow = (event) => {
+    const box = pad.getBoundingClientRect();
+    fingers.set(event.pointerId, event.clientX < box.left + box.width / 2 ? 1 : -1);
+    update();
+  };
+  pad.addEventListener('pointerdown', (event) => {
+    pad.setPointerCapture(event.pointerId);
+    follow(event);
+  });
+  pad.addEventListener('pointermove', (event) => {
+    if (fingers.has(event.pointerId)) follow(event);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    pad.addEventListener(type, (event) => {
+      if (fingers.delete(event.pointerId)) update();
+    });
+  }
+  releaseSteering = () => {
+    fingers.clear();
+    update();
+  };
+}
+
+/** Short taps make small corrections because the wheel needs a moment to turn */
+function moveSteering(dt) {
+  const turningIn = steerTarget !== 0 && steerTarget * touchInput.steer >= 0;
+  const step = dt * (turningIn ? STEER_IN : STEER_BACK);
+  touchInput.steer += clamp(steerTarget - touchInput.steer, -step, step);
+}
+
+function readMini() {
+  try {
+    return localStorage.getItem(MINI_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** Player list and gauges in the corner panel can both be made smaller */
+function setupPanel() {
+  panel = document.querySelector('#hud .top-left');
+  playersToggle = document.getElementById('players-toggle');
+  const vitals = document.getElementById('vitals');
+  const vitalsToggle = document.getElementById('vitals-toggle');
+  const setMini = (mini) => {
+    panel.classList.toggle('mini', mini);
+    vitalsToggle.textContent = mini ? '+' : '−';
+    vitalsToggle.setAttribute('aria-label', mini ? 'Besarkan indikator' : 'Kecilkan indikator');
+  };
+  setMini(readMini());
+  playersToggle.addEventListener('pointerdown', () => {
+    const open = panel.classList.toggle('players-open');
+    playersToggle.setAttribute('aria-expanded', String(open));
+  });
+  vitals.addEventListener('pointerdown', () => {
+    if (!isTouchMode()) return;
+    const mini = !panel.classList.contains('mini');
+    setMini(mini);
+    try {
+      localStorage.setItem(MINI_KEY, mini ? '1' : '0');
+    } catch {
+      // Private mode has no storage; the size resets next time
     }
-  );
+  });
+}
+
+function updatePlayersToggle() {
+  const online = state.mode === 'mp';
+  panel.classList.toggle('online', online);
+  if (!online) return;
+  const wait = Math.ceil((state.raceStartedAt - Date.now()) / 1000);
+  const text = wait > 0 ? `START ${wait}` : `PEMAIN ${Object.keys(state.roomPlayers).length}/10`;
+  const label = `${text} ${panel.classList.contains('players-open') ? '▴' : '▾'}`;
+  if (playersToggle.textContent !== label) playersToggle.textContent = label;
 }
 
 function setupPedal(pedal) {
@@ -131,7 +202,7 @@ function blockBrowserZoom() {
   }, { passive: false });
 }
 
-/** Joystick, pedals and buttons for phones and tablets */
+/** Steering, pedals and buttons for phones and tablets */
 export function setupTouchControls(actions) {
   toggleLights = actions.lights;
   root = document.createElement('div');
@@ -143,7 +214,8 @@ export function setupTouchControls(actions) {
   });
 
   blockBrowserZoom();
-  setupStick();
+  setupSteering();
+  setupPanel();
   root.querySelectorAll('.touch-pedal').forEach(setupPedal);
   const holdKey = (name, code) => trackFinger(labels.get(name), () => (keys[code] = true), () => (keys[code] = false));
   holdKey('handbrake', 'Space');
@@ -198,8 +270,10 @@ export async function enterFullscreen() {
   }
 }
 
-export function updateTouchControls() {
+export function updateTouchControls(dt) {
   if (!root || !isTouchMode()) return;
+  moveSteering(dt);
+  updatePlayersToggle();
   // The lamp button sits in the drawer, so nightfall switches the lights on
   if (state.started && state.isNight !== wasNight) {
     wasNight = state.isNight;

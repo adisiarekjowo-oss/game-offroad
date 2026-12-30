@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createMudTrapScenery } from './mudTraps.js';
 import { createVillage } from './village.js';
 import { state } from './state.js';
 import { AVAILABLE_MAPS, getTrailOffset } from './maps.js';
-import { camera, hemiLight, renderer, scene, sun } from './scene.js';
+import { camera, hemiLight, isPhone, renderer, scene, sun } from './scene.js';
 import { LOOSE_GROUP, chassisBody, groundMat, wetWoodMat, world } from './physics.js';
 
 export const trees = [];
@@ -401,10 +402,33 @@ function buildRestArea() {
   mapGroup.add(ringMesh);
 }
 
+/** Joins small still objects per material and 30 m of trail, so each group is one draw */
+function addMerged(meshes) {
+  const groups = new Map();
+  for (const mesh of meshes) {
+    mesh.updateMatrix();
+    const geometry = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry;
+    geometry.applyMatrix4(mesh.matrix);
+    const key = `${mesh.material.uuid}:${Math.floor(mesh.position.z / 30)}`;
+    if (!groups.has(key)) groups.set(key, { material: mesh.material, geometries: [] });
+    groups.get(key).geometries.push(geometry);
+  }
+  for (const { material, geometries } of groups.values()) {
+    const merged = new THREE.Mesh(mergeGeometries(geometries), material);
+    merged.castShadow = true;
+    merged.receiveShadow = true;
+    mapGroup.add(merged);
+  }
+}
+
 function clearCurrentMap() {
   while (mapGroup.children.length > 0) {
     const obj = mapGroup.children.pop();
     mapGroup.remove(obj);
+    obj.traverse((part) => {
+      part.geometry?.dispose();
+      if (part.isInstancedMesh) part.dispose();
+    });
   }
   mapPhysicsBodies.forEach((b) => world.removeBody(b));
   activeChunks.forEach((key) => sceneryChunks.get(key).forEach((body) => world.removeBody(body)));
@@ -430,7 +454,9 @@ export function buildMap(mapId) {
     sun.intensity = activeMap.sunIntensity;
   }
   scene.fog.density = activeMap.fogDensity;
-  camera.far = activeMap.drawDistance || 400;
+  // Fog hides everything past this point, so phones skip it
+  const fogLimit = isPhone ? Math.max(150, 2 / activeMap.fogDensity) : 400;
+  camera.far = Math.min(activeMap.drawDistance || 400, fogLimit);
   camera.updateProjectionMatrix();
 
   const { sizeX = 224, sizeZ = 336, zMax = 168 } = activeMap;
@@ -1094,6 +1120,7 @@ export function buildMap(mapId) {
     return (seed - 1) / 2147483646;
   };
 
+  const looseMeshes = [];
   if (activeMap.debrisZ) {
     const { routeX, debrisScale = 1, logHeight = 0.18 } = activeMap;
     const debrisRockMat = new THREE.MeshStandardMaterial({ color: 0x746b5d, roughness: 0.96 });
@@ -1119,7 +1146,7 @@ export function buildMap(mapId) {
           log.position.set(x, groundY + logHeight, worldZ);
           log.castShadow = true;
           log.receiveShadow = true;
-          mapGroup.add(log);
+          looseMeshes.push(log);
 
           const logBody = new CANNON.Body({ mass: 0, material: groundMat });
           logBody.addShape(new CANNON.Box(new CANNON.Vec3(0.2, 0.2, length / 2)));
@@ -1135,7 +1162,7 @@ export function buildMap(mapId) {
           rock.position.set(x, groundY + visualHalfHeight * 0.25, worldZ);
           rock.castShadow = true;
           rock.receiveShadow = true;
-          mapGroup.add(rock);
+          looseMeshes.push(rock);
 
           const rockBody = new CANNON.Body({ mass: 0, material: groundMat });
           rockBody.addShape(new CANNON.Sphere(radius * 0.75));
@@ -1189,7 +1216,7 @@ export function buildMap(mapId) {
         branch.rotation.z = Math.PI / 2 + (rand() - 0.5) * 0.3;
         branch.rotation.y = rand() * Math.PI;
         branch.castShadow = true;
-        mapGroup.add(branch);
+        looseMeshes.push(branch);
       } else {
         const size = 0.18 + rand() * 0.42;
         const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(size, 0), bankStoneMat);
@@ -1197,7 +1224,7 @@ export function buildMap(mapId) {
         stone.rotation.set(rand() * 0.8, rand() * Math.PI, rand() * 0.6);
         stone.scale.set(1.3, 0.65, 1.05);
         stone.castShadow = true;
-        mapGroup.add(stone);
+        looseMeshes.push(stone);
       }
     }
   }
@@ -1449,7 +1476,7 @@ export function buildMap(mapId) {
     mesh.position.set(rx, ry + rr * 0.14, rz);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    mapGroup.add(mesh);
+    looseMeshes.push(mesh);
     rocks.push({ pos: mesh.position.clone(), r: rr });
 
     const rBody = new CANNON.Body({ mass: 0 });
@@ -1457,6 +1484,8 @@ export function buildMap(mapId) {
     rBody.position.set(rx, ry + rr * 0.08, rz);
     addSceneryBody(rBody);
   }
+
+  addMerged(looseMeshes);
 
   // Posisikan ulang mobil di atas Base Camp map baru
   chassisBody.position.set(0, getTerrainHeight(0, 4) + 0.78, 4);

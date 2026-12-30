@@ -32,7 +32,7 @@ import { updateTyreEffects, updateWheelSpray } from './wheelSpray.js';
 import { showResults, showToast, updateHUD } from './hud.js';
 import { hitOtherCar, updateRemotePlayers } from './multiplayer.js';
 import { injectModMenuInStartScreen, resetToPreviousStage } from './controls.js';
-import { updateTouchControls } from './touch.js';
+import { isTouchMode, updateTouchControls } from './touch.js';
 import { updateWildlife } from './wildlife.js';
 import { showImpact, updateCrashEffects } from './crash.js';
 import { getWinchReport, updateWinch } from './winch.js';
@@ -208,6 +208,8 @@ function finishRun() {
   };
   showResults();
 }
+
+let hudWait = 0;
 
 function animate() {
   requestAnimationFrame(animate);
@@ -544,8 +546,13 @@ const surfaceGrip = inWater
     });
   }
 
-  updateHUD();
-  updateTouchControls();
+  hudWait -= dt;
+  if (hudWait <= 0) {
+    updateHUD();
+    // Rewriting the panels every frame costs phones a layout pass
+    hudWait = isTouchMode() ? 0.1 : 0;
+  }
+  updateTouchControls(dt);
   updateSunShadow(chassisMesh.position);
   renderFrame(dt);
 }

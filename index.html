@@ -81,24 +81,28 @@
         <div class="row small">
           <span id="stage-status" class="muted">STAGE 1 / 5 · Checkpoint: Start</span>
         </div>
-        <div class="row small">
+        <button type="button" id="players-toggle" class="panel-toggle" aria-expanded="false" aria-controls="leaderboard"></button>
+        <div class="row small room-row">
           <span id="room-status" class="muted">SOLO</span>
         </div>
         <div id="leaderboard" class="leaderboard muted"></div>
-        <div class="stat-bar">
-          <span>BENSIN</span>
-          <div class="bar"><div id="fuel-fill" class="fill green"></div></div>
-          <span id="fuel-val">100%</span>
-        </div>
-        <div class="stat-bar">
-          <span>MESIN</span>
-          <div class="bar"><div id="engine-fill" class="fill blue"></div></div>
-          <span id="engine-val">100%</span>
-        </div>
-        <div class="stat-bar">
-          <span>SUHU</span>
-          <div class="bar"><div id="temp-fill" class="fill orange"></div></div>
-          <span id="temp-val">82°C</span>
+        <div id="vitals">
+          <div class="stat-bar">
+            <span>BENSIN</span>
+            <div class="bar"><div id="fuel-fill" class="fill green"></div></div>
+            <span id="fuel-val">100%</span>
+          </div>
+          <div class="stat-bar">
+            <span>MESIN</span>
+            <div class="bar"><div id="engine-fill" class="fill blue"></div></div>
+            <span id="engine-val">100%</span>
+          </div>
+          <div class="stat-bar">
+            <span>SUHU</span>
+            <div class="bar"><div id="temp-fill" class="fill orange"></div></div>
+            <span id="temp-val">82°C</span>
+          </div>
+          <button type="button" id="vitals-toggle" class="panel-toggle" aria-label="Kecilkan indikator">−</button>
         </div>
         <div class="row small">
         

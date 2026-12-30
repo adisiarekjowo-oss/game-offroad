@@ -1,13 +1,22 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { createQualityControl } from './quality.js';
 
 const canvas = document.getElementById('game-canvas');
-export const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+export const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setSize(window.innerWidth, window.innerHeight);
 export const isPhone = window.matchMedia('(pointer: coarse)').matches;
-// Phone screens are dense, so a lower resolution saves a lot of GPU work
-const MAX_PIXEL_RATIO = isPhone ? 1.25 : 2;
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
+const MAX_PIXEL_RATIO = Math.min(window.devicePixelRatio, 2);
+const QUALITY_KEY = 'offroad-pixel-ratio';
+const readStored = () => {
+  try {
+    return Number(localStorage.getItem(QUALITY_KEY));
+  } catch {
+    return 0;
+  }
+};
+const quality = isPhone ? createQualityControl(MAX_PIXEL_RATIO, readStored()) : null;
+renderer.setPixelRatio(quality?.ratio ?? MAX_PIXEL_RATIO);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.VSMShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -32,7 +41,8 @@ scene.add(hemiLight);
 export const sun = new THREE.DirectionalLight(0xfff1d6, 1.4);
 sun.position.set(40, 60, 25);
 sun.castShadow = true;
-sun.shadow.mapSize.setScalar(isPhone ? 512 : 1024);
+const shadowSize = (ratio) => (isPhone && ratio < 1.5 ? 512 : 1024);
+sun.shadow.mapSize.setScalar(shadowSize(renderer.getPixelRatio()));
 sun.shadow.radius = 4;
 sun.shadow.blurSamples = 8;
 sun.shadow.camera.left = -32;
@@ -119,8 +129,36 @@ export function addShake(amount) {
   shake = Math.min(1.2, Math.max(shake, amount));
 }
 
+function applyQuality(ratio) {
+  renderer.setPixelRatio(ratio);
+  const size = shadowSize(ratio);
+  if (sun.shadow.mapSize.x !== size) {
+    sun.shadow.mapSize.setScalar(size);
+    sun.shadow.map?.dispose();
+    sun.shadow.map = null;
+    renderer.shadowMap.needsUpdate = true;
+  }
+  try {
+    localStorage.setItem(QUALITY_KEY, String(ratio));
+  } catch {
+    // Private mode has no storage; the quality is measured again next time
+  }
+}
+
+let oddFrame = false;
+renderer.shadowMap.autoUpdate = !isPhone;
+
+function tunePhoneFrame() {
+  // Shadows every second frame look the same and halve their cost
+  oddFrame = !oddFrame;
+  if (oddFrame) renderer.shadowMap.needsUpdate = true;
+  const ratio = quality.sample(performance.now());
+  if (ratio) applyQuality(ratio);
+}
+
 /** Draws the frame; crash shake is undone afterwards so it can't move the camera for good */
 export function renderFrame(dt) {
+  if (quality) tunePhoneFrame();
   shake = Math.max(0, shake - dt * 1.8);
   if (shake === 0) {
     renderer.render(scene, camera);

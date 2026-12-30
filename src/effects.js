@@ -11,50 +11,59 @@ let weatherEffect = null;
 let weatherEffectPositions = null;
 let weatherEffectKind = 'clear';
 const smokeParticles = [];
-const rutDecals = [];
-const MAX_RUT_DECALS = 320;
+const MAX_RUTS = 320;
+const RUT_LIFE = 45;
+const rutTime = { value: 0 };
 const rutGeo = new THREE.PlaneGeometry(0.48, 0.95);
 rutGeo.rotateX(-Math.PI / 2);
+// Birth time and starting opacity of each print
+const rutInfo = new THREE.InstancedBufferAttribute(new Float32Array(MAX_RUTS * 2), 2);
+rutGeo.setAttribute('rutInfo', rutInfo);
+const rutMaterial = new THREE.MeshStandardMaterial({
+  roughness: 0.95,
+  transparent: true,
+  depthWrite: false,
+  polygonOffset: true,
+  polygonOffsetFactor: -3,
+});
+rutMaterial.onBeforeCompile = (shader) => {
+  shader.uniforms.rutTime = rutTime;
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute vec2 rutInfo;\nuniform float rutTime;\nvarying float vRutAlpha;')
+    .replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      vRutAlpha = min(rutInfo.y, 0.78 * (1.0 - (rutTime - rutInfo.x) / ${RUT_LIFE.toFixed(1)}));
+      if (vRutAlpha <= 0.0) transformed = vec3(0.0);`
+    );
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nvarying float vRutAlpha;')
+    .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vRutAlpha;');
+};
+const rutMesh = new THREE.InstancedMesh(rutGeo, rutMaterial, MAX_RUTS);
+rutMesh.frustumCulled = false;
+rutMesh.renderOrder = 4;
+scene.add(rutMesh);
+const rutDummy = new THREE.Object3D();
+const mudRutColor = new THREE.Color(0x26190f);
+const dryRutColor = new THREE.Color(0x3b2c1e);
+let nextRut = 0;
 
 export function spawnTireRut(worldPos, yaw, isMud) {
-  if (rutDecals.length >= MAX_RUT_DECALS) {
-    const oldest = rutDecals.shift();
-    scene.remove(oldest.mesh);
-    oldest.mesh.material.dispose();
-  }
-
-  const mat = new THREE.MeshStandardMaterial({
-    color: isMud ? 0x26190f : 0x3b2c1e,
-    roughness: 0.95,
-    transparent: true,
-    opacity: isMud ? 0.78 : 0.45,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -3,
-  });
-
-  const mesh = new THREE.Mesh(rutGeo, mat);
-  const groundY = getTerrainHeight(worldPos.x, worldPos.z);
-  mesh.position.set(worldPos.x, groundY + 0.11, worldPos.z);
-  mesh.rotation.y = yaw;
-  mesh.renderOrder = 4;
-  scene.add(mesh);
-  rutDecals.push({ mesh, age: 0, maxAge: 45 });
+  rutDummy.position.set(worldPos.x, getTerrainHeight(worldPos.x, worldPos.z) + 0.11, worldPos.z);
+  rutDummy.rotation.y = yaw;
+  rutDummy.updateMatrix();
+  rutMesh.setMatrixAt(nextRut, rutDummy.matrix);
+  rutMesh.setColorAt(nextRut, isMud ? mudRutColor : dryRutColor);
+  rutInfo.setXY(nextRut, rutTime.value, isMud ? 0.78 : 0.45);
+  rutMesh.instanceMatrix.needsUpdate = true;
+  rutMesh.instanceColor.needsUpdate = true;
+  rutInfo.needsUpdate = true;
+  nextRut = (nextRut + 1) % MAX_RUTS;
 }
 
 export function updateTireRuts(dt) {
-  for (let i = rutDecals.length - 1; i >= 0; i--) {
-    const r = rutDecals[i];
-    r.age += dt;
-    if (r.age >= r.maxAge) {
-      scene.remove(r.mesh);
-      r.mesh.material.dispose();
-      rutDecals.splice(i, 1);
-      continue;
-    }
-    const fade = 1 - r.age / r.maxAge;
-    r.mesh.material.opacity = Math.min(r.mesh.material.opacity, fade * 0.78);
-  }
+  rutTime.value += dt;
 }
 let waterRippleTime = 0;
 
