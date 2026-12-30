@@ -9,11 +9,42 @@ export const trees = [];
 const rocks = [];
 export const waterRipples = [];
 
+export const snowCover = { value: 0 };
+
+/** Whitens the upward-facing parts of a material while it snows */
+function addSnow(material, amount, minUp, maxUp) {
+  const settings = { value: new THREE.Vector3(amount, minUp, maxUp) };
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.snowCover = snowCover;
+    shader.uniforms.snowSettings = settings;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vSnowUp;')
+      .replace(
+        '#include <beginnormal_vertex>',
+        `#include <beginnormal_vertex>
+        vec3 snowNormal = objectNormal;
+        #ifdef USE_INSTANCING
+          snowNormal = mat3(instanceMatrix) * snowNormal;
+        #endif
+        vSnowUp = normalize(mat3(modelMatrix) * snowNormal).y;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vSnowUp;\nuniform float snowCover;\nuniform vec3 snowSettings;')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float snow = snowCover * snowSettings.x * smoothstep(snowSettings.y, snowSettings.z, vSnowUp);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.82, 0.87, 0.93), snow);`
+      );
+  };
+}
+
 const treeTrunkGeometry = new THREE.CylinderGeometry(0.28, 0.4, 4.2, 7);
 const pineTierGeometry = new THREE.ConeGeometry(1.9, 2.8, 7);
 const broadCrownGeometry = new THREE.ConeGeometry(2.2, 5, 7);
 const treeTrunkMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 });
 const treeLeafMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 });
+addSnow(treeLeafMaterial, 0.75, 0.1, 0.7);
 const grassBladeGeometry = new THREE.BufferGeometry();
 grassBladeGeometry.setAttribute(
   'position',
@@ -26,6 +57,8 @@ const grassBladeMaterial = new THREE.MeshStandardMaterial({
   roughness: 0.96,
   side: THREE.DoubleSide,
 });
+// Blade normals are horizontal, so the whole blade gets an even dusting
+addSnow(grassBladeMaterial, 0.6, -2, -1);
 
 const elemSize = 1;
 
@@ -129,6 +162,8 @@ function createTerrainMaterial(type, { vertexColors = true, side = THREE.FrontSi
     vertexColors,
     side,
   });
+  // The trail ribbon is double sided and stays partly bare from traffic
+  addSnow(material, side === THREE.DoubleSide ? 0.4 : 0.95, 0.45, 0.85);
   terrainMaterialCache.set(key, material);
   return material;
 }

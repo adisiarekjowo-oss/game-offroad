@@ -3,7 +3,7 @@ import { getWeatherLabel, state } from './state.js';
 import { playThunder } from './audio.js';
 import { hemiLight, scene, sun } from './scene.js';
 import { chassisBody } from './physics.js';
-import { activeMap, getTerrainHeight, waterRipples } from './mapBuilder.js';
+import { activeMap, getTerrainHeight, waterRipples, snowCover } from './mapBuilder.js';
 import { chassisMesh } from './vehicle.js';
 import { showToast, updateHUD } from './hud.js';
 
@@ -207,6 +207,7 @@ export function applyWeatherPreset(weather, notify = false) {
   sun.intensity = time === 'night' ? 0.35 : activeMap.sunIntensity * (time === 'evening' ? 0.82 : 1) * (rainy ? 0.72 : kind === 'hot' ? 1.3 : 1);
   sun.color.setHex(time === 'evening' ? 0xffc18c : 0xfff1d6);
 
+  snowCover.value = kind === 'snow' ? 1 : 0;
   calmSky.copy(baseSky);
   calmLight = hemiLight.intensity;
   lightningFlash = 0;

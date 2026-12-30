@@ -268,6 +268,7 @@ function toggleCamera() {
     if (part.isMesh && part.material.transparent) part.visible = !cockpitView;
   });
   document.getElementById('btn-camera')?.classList.toggle('active', cockpitView);
+  document.getElementById('hud')?.classList.toggle('compact', cockpitView);
   showToast(cockpitView ? 'Kamera: kursi pengemudi (geser mouse untuk melihat sekitar)' : 'Kamera: belakang mobil');
 }
 

@@ -115,6 +115,24 @@ body, html { width: 100%; height: 100%; overflow: hidden; background: #111; colo
 .result-table th:nth-child(2), .result-table td:nth-child(2) { text-align: left; }
 .result-table .clean td { color: #86efac; font-weight: 700; }
 
+/* Driver view: smaller panels keep the windscreen clear */
+#hud.compact #analog-gauges, #hud.compact .controls-hint, #hud.compact .panel-title,
+#hud.compact .tire-state, #hud.compact .fix-btn, #hud.compact #custom-cockpit-panel > :last-child { display: none; }
+#hud.compact .panel, #hud.compact #custom-cockpit-panel {
+  padding: 8px; background: rgba(15, 23, 18, 0.5); backdrop-filter: none;
+}
+#hud.compact .top-left { width: 210px; }
+#hud.compact .top-right { width: 236px; }
+#hud.compact .tires-grid { grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: 6px; }
+#hud.compact .tire-box { padding: 3px 0; }
+#hud.compact .tire-psi { margin: 0; font-size: 0.7rem; }
+#hud.compact .bottom-right { width: auto; }
+#hud.compact .speed-display { font-size: 1.6rem; margin-bottom: 6px; }
+#hud.compact .drivetrain-row:last-of-type { margin-bottom: 0; }
+#hud.compact #custom-cockpit-panel { width: 256px; }
+#hud.compact #custom-cockpit-panel button { padding: 6px 4px !important; font-size: 0.75rem !important; }
+#hud.compact .toast { bottom: auto; top: 20px; }
+
 /* Speed and RPM are still shown in the two side panels */
 @media (max-width: 960px) {
   #analog-gauges { display: none; }
