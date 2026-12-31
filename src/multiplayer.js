@@ -98,7 +98,7 @@ export function connectMultiplayer(url, name, { weather, startGame, returnToMenu
   const statusEl = document.getElementById('mp-status');
   if (statusEl) statusEl.textContent = 'Menghubungkan ke server...';
   const requestedRoom = document.getElementById('room-code')?.value.trim().toUpperCase() || '';
-  const socket = io(url, { reconnectionAttempts: 3, timeout: 4000 });
+  const socket = io(url, { reconnectionAttempts: 3, timeout: 15000 });
   // randomUUID is missing on plain http over LAN
   const clientId = Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(36)).join('');
   let joinedRoom = '';

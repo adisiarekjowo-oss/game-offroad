@@ -23,9 +23,16 @@ import { boardCar, isSpotterOut, leaveCar, pressSpotterKey } from './spotter.js'
 import { attachHighlighted, cancelAiming, isAimingWinch, releaseWinch, toggleWinch } from './winch.js';
 
 // The Docker build serves the game and the server from one address
+const IS_LOCAL =
+  window.location.hostname === 'localhost' ||
+  window.location.hostname === '127.0.0.1';
+
 const DEFAULT_SERVER_URL = import.meta.env.VITE_SAME_ORIGIN
   ? window.location.origin
-  : `http://${window.location.hostname}:3001`;
+  : IS_LOCAL
+    ? `http://${window.location.hostname}:3001`
+    : 'https://game-offroad-production.up.railway.app';
+
 document.getElementById('server-url').value = DEFAULT_SERVER_URL;
 
 export function injectModMenuInStartScreen() {
