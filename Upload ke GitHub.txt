@@ -1,0 +1,8 @@
+cmd -> admininistartor
+
+Run 1 by 1.
+
+cd /d C:\game-offroad
+git add .
+git commit -m "deskripsi update kamu"
+git push
