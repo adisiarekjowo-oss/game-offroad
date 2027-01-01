@@ -1,18 +1,34 @@
+import { createEngineLoop, createStarterSound } from './engineSound.js';
 import { state } from './state.js';
 
+const IDLE_RPM = 650;
+const TOP_RPM = 4300;
+// state.rpm of a warm engine at rest
+const IDLE_LEVEL = 0.16;
+const LAYERS = [{ rpm: 720, roughness: 0.4 }, { rpm: 1500, roughness: 0.22 }, { rpm: 3000, roughness: 0.14 }];
+const CRANK_SECONDS = 0.95;
+// Enough for an exhaust note, and quick to prepare on phones
+const LOOP_RATE = 24000;
+
 let audioCtx = null;
-let engineOsc = null;
-let lopeOsc = null;
-let knockGain = null;
-let knockFilter = null;
+let layers = [];
+let noiseBuffer = null;
+let exhaustDrive = null;
+let exhaustTone = null;
+let exhaustBark = null;
 let engineGain = null;
-let engineFilter = null;
-let turboOsc = null;
-let turboGain = null;
-let lastThrottle = 0;
-let intakeNoise = null;
+let engineOut = null;
 let intakeFilter = null;
 let intakeGain = null;
+let starterBuffer = null;
+let starter = null;
+let running = false;
+let startedAt = 0;
+let lastUpdate = 0;
+let lastThrottle = 0;
+// Short rev above the real engine speed after starting or changing gear
+let flare = 0;
+let nextPops = 0;
 
 export function initEngineAudio() {
   if (audioCtx) {
@@ -23,111 +39,174 @@ export function initEngineAudio() {
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   audioCtx = new AudioCtx();
 
-  engineOsc = audioCtx.createOscillator();
-  lopeOsc = audioCtx.createOscillator();
+  // Exhaust loops at three engine speeds, overdriven, toned and kept from clipping
+  exhaustDrive = audioCtx.createGain();
+  const shaper = audioCtx.createWaveShaper();
+  const rumble = audioCtx.createBiquadFilter();
+  exhaustBark = audioCtx.createBiquadFilter();
+  exhaustTone = audioCtx.createBiquadFilter();
   engineGain = audioCtx.createGain();
-  engineFilter = audioCtx.createBiquadFilter();
-  const drive = audioCtx.createWaveShaper();
-  const lopeGain = audioCtx.createGain();
-
-  // Sharp pulses at the firing rate, with a slower uneven beat like a big diesel
-  const harmonics = new Float32Array([0, 1, 0.85, 0.7, 0.62, 0.45, 0.4, 0.28, 0.24, 0.16, 0.12, 0.08]);
-  engineOsc.setPeriodicWave(audioCtx.createPeriodicWave(new Float32Array(harmonics.length), harmonics));
-  lopeOsc.setPeriodicWave(audioCtx.createPeriodicWave(new Float32Array(5), new Float32Array([0, 1, 0.3, 0.55, 0.2])));
-  drive.curve = Float32Array.from({ length: 257 }, (_, i) => Math.tanh(((i - 128) / 128) * 2.6));
-  lopeGain.gain.value = 0.55;
-  engineFilter.type = 'lowpass';
-  engineFilter.Q.value = 1.1;
+  engineOut = audioCtx.createDynamicsCompressor();
+  // Lopsided, so the exhaust gains even harmonics and growls instead of buzzing
+  shaper.curve = Float32Array.from({ length: 513 }, (_, i) => {
+    const x = (i - 256) / 256;
+    return Math.tanh(x * 3.2 + 0.35) - Math.tanh(0.35);
+  });
+  const blockOffset = audioCtx.createBiquadFilter();
+  blockOffset.type = 'highpass';
+  blockOffset.frequency.value = 32;
+  rumble.type = 'lowshelf';
+  rumble.frequency.value = 130;
+  rumble.gain.value = 5;
+  exhaustBark.type = 'peaking';
+  exhaustBark.frequency.value = 420;
+  exhaustBark.Q.value = 0.8;
+  exhaustTone.type = 'lowpass';
+  exhaustTone.Q.value = 0.6;
+  exhaustDrive.gain.value = 0.5;
   engineGain.gain.value = 0;
-  engineOsc.connect(drive);
-  lopeOsc.connect(lopeGain).connect(drive);
-  drive.connect(engineFilter).connect(engineGain).connect(audioCtx.destination);
-  engineOsc.start();
-  lopeOsc.start();
+  engineOut.threshold.value = -14;
+  engineOut.ratio.value = 5;
+  engineOut.attack.value = 0.006;
+  engineOut.release.value = 0.16;
+  exhaustDrive.connect(shaper).connect(blockOffset).connect(rumble).connect(exhaustBark).connect(exhaustTone);
+  exhaustTone.connect(engineGain).connect(engineOut).connect(audioCtx.destination);
 
-  turboOsc = audioCtx.createOscillator();
-  turboGain = audioCtx.createGain();
-  turboOsc.type = 'sine';
-  turboGain.gain.value = 0;
-  turboOsc.connect(turboGain).connect(audioCtx.destination);
-  turboOsc.start();
+  layers = LAYERS.map(({ rpm, roughness }) => {
+    const samples = createEngineLoop(rpm, LOOP_RATE, roughness);
+    const buffer = audioCtx.createBuffer(1, samples.length, LOOP_RATE);
+    buffer.getChannelData(0).set(samples);
+    const source = audioCtx.createBufferSource();
+    const gain = audioCtx.createGain();
+    source.buffer = buffer;
+    source.loop = true;
+    gain.gain.value = 0;
+    source.connect(gain).connect(exhaustDrive);
+    source.start();
+    return { rpm, source, gain };
+  });
 
-  const noiseBuffer = audioCtx.createBuffer(1, audioCtx.sampleRate * 2, audioCtx.sampleRate);
+  const starterSamples = createStarterSound(CRANK_SECONDS, LOOP_RATE);
+  starterBuffer = audioCtx.createBuffer(1, starterSamples.length, LOOP_RATE);
+  starterBuffer.getChannelData(0).set(starterSamples);
+
+  noiseBuffer = audioCtx.createBuffer(1, audioCtx.sampleRate * 2, audioCtx.sampleRate);
   const noiseData = noiseBuffer.getChannelData(0);
   for (let i = 0; i < noiseData.length; i++) noiseData[i] = Math.random() * 2 - 1;
-  intakeNoise = audioCtx.createBufferSource();
+  const intakeNoise = audioCtx.createBufferSource();
   intakeNoise.buffer = noiseBuffer;
   intakeNoise.loop = true;
   intakeFilter = audioCtx.createBiquadFilter();
   intakeFilter.type = 'bandpass';
-  intakeFilter.frequency.value = 700;
+  intakeFilter.frequency.value = 500;
   intakeFilter.Q.value = 0.7;
   intakeGain = audioCtx.createGain();
   intakeGain.gain.value = 0;
-  intakeNoise.connect(intakeFilter);
-  intakeFilter.connect(intakeGain);
-  intakeGain.connect(audioCtx.destination);
+  intakeNoise.connect(intakeFilter).connect(intakeGain).connect(audioCtx.destination);
   intakeNoise.start();
-
-  // Diesel clatter: noise that opens on every firing pulse
-  const knockGate = audioCtx.createGain();
-  knockFilter = audioCtx.createBiquadFilter();
-  knockGain = audioCtx.createGain();
-  knockFilter.type = 'bandpass';
-  knockFilter.frequency.value = 1150;
-  knockFilter.Q.value = 1.4;
-  knockGate.gain.value = 0;
-  knockGain.gain.value = 0;
-  engineOsc.connect(knockGate.gain);
-  intakeNoise.connect(knockFilter).connect(knockGate).connect(knockGain).connect(audioCtx.destination);
-  knockGain.gain.value = 0;
 }
 
-/** Short burst of air, like truck brakes or a turbo letting go */
-function playAirHiss(volume, length) {
-  if (!audioCtx || audioCtx.state !== 'running') return;
-  const now = audioCtx.currentTime;
-  const source = audioCtx.createBufferSource();
+/** Unburnt fuel going off in the hot exhaust: a crack with a thump under it */
+function playPop(start, volume) {
+  const length = 0.05 + Math.random() * 0.06;
+  const crack = audioCtx.createBufferSource();
   const filter = audioCtx.createBiquadFilter();
+  const crackGain = audioCtx.createGain();
+  crack.buffer = noiseBuffer;
+  filter.type = 'bandpass';
+  filter.frequency.value = 480 + Math.random() * 700;
+  filter.Q.value = 0.8;
+  crackGain.gain.setValueAtTime(volume, start);
+  crackGain.gain.exponentialRampToValueAtTime(0.0001, start + length);
+  crack.connect(filter).connect(crackGain).connect(engineOut);
+  const thump = audioCtx.createOscillator();
+  const thumpGain = audioCtx.createGain();
+  thump.frequency.setValueAtTime(170, start);
+  thump.frequency.exponentialRampToValueAtTime(65, start + length);
+  thumpGain.gain.setValueAtTime(volume * 0.7, start);
+  thumpGain.gain.exponentialRampToValueAtTime(0.0001, start + length);
+  thump.connect(thumpGain).connect(engineOut);
+  crack.start(start, Math.random());
+  crack.stop(start + length);
+  thump.start(start);
+  thump.stop(start + length);
+}
+
+/** Starter motor turning the engine over until it fires */
+function playStarter(now) {
+  const source = audioCtx.createBufferSource();
   const gain = audioCtx.createGain();
-  source.buffer = intakeNoise.buffer;
-  filter.type = 'highpass';
-  filter.frequency.setValueAtTime(3800, now);
-  filter.frequency.exponentialRampToValueAtTime(1500, now + length);
-  gain.gain.setValueAtTime(volume, now);
-  gain.gain.exponentialRampToValueAtTime(0.0001, now + length);
-  source.connect(filter).connect(gain).connect(audioCtx.destination);
-  source.start(now, Math.random());
-  source.stop(now + length);
+  source.buffer = starterBuffer;
+  // No two starts sound quite the same
+  source.playbackRate.value = 0.97 + Math.random() * 0.06;
+  gain.gain.value = 0.42;
+  source.connect(gain).connect(audioCtx.destination);
+  source.start(now);
+  starter = source;
 }
 
 export function updateEngineAudio(active, rpm, throttle = 0, speed = 0, inMud = false) {
   if (!audioCtx || !engineGain) return;
   const now = audioCtx.currentTime;
   if (!active) {
+    // Switched off while still cranking
+    if (running && now < startedAt) starter?.stop();
+    running = false;
     engineGain.gain.setTargetAtTime(0, now, 0.12);
     intakeGain.gain.setTargetAtTime(0, now, 0.12);
-    knockGain.gain.setTargetAtTime(0, now, 0.12);
-    turboGain.gain.setTargetAtTime(0, now, 0.12);
     return;
   }
   if (audioCtx.state === 'suspended') audioCtx.resume();
-  // Six cylinders from about 600 to 2400 rpm
-  const firingRate = 27 + rpm * 88;
-  engineOsc.frequency.setTargetAtTime(firingRate, now, 0.09);
-  lopeOsc.frequency.setTargetAtTime(firingRate / 3, now, 0.09);
-  engineFilter.frequency.setTargetAtTime(480 + rpm * 700 + throttle * 650, now, 0.1);
-  engineGain.gain.setTargetAtTime(0.09 + rpm * 0.05 + throttle * 0.09, now, 0.08);
-  knockGain.gain.setTargetAtTime(0.3 + throttle * 0.3 - rpm * 0.1, now, 0.08);
-  turboOsc.frequency.setTargetAtTime(1500 + rpm * 3400, now, 0.35);
-  turboGain.gain.setTargetAtTime(0.007 * throttle * rpm, now, 0.3);
-  if (lastThrottle > 0.6 && throttle < 0.45) {
-    playAirHiss(0.05, 0.3);
+  if (!running) {
+    running = true;
+    startedAt = now + CRANK_SECONDS;
+    flare = 0.42;
+    lastThrottle = 0;
+    playStarter(now);
+  }
+  const dt = Math.min(0.1, Math.max(0, now - lastUpdate));
+  lastUpdate = now;
+  if (now < startedAt) {
+    engineGain.gain.setTargetAtTime(0, now, 0.03);
+    return;
+  }
+
+  flare *= Math.exp(-dt * 3.2);
+  const level = Math.min(1, Math.max(0, (rpm - IDLE_LEVEL) / (1 - IDLE_LEVEL)) + flare);
+  const engineRpm = IDLE_RPM + level * (TOP_RPM - IDLE_RPM);
+  const load = Math.min(1, throttle + flare * 0.6);
+  layers.forEach(({ rpm: own, source, gain }, index) => {
+    // Neighbouring loops blend by pitch distance
+    const from = layers[index - 1]?.rpm ?? 1;
+    const to = layers[index + 1]?.rpm ?? 1e6;
+    const near = engineRpm < own
+      ? index === 0 ? 1 : Math.log(engineRpm / from) / Math.log(own / from)
+      : index === layers.length - 1 ? 1 : Math.log(to / engineRpm) / Math.log(to / own);
+    source.playbackRate.setTargetAtTime(engineRpm / own, now, 0.05);
+    gain.gain.setTargetAtTime(Math.sin(Math.max(0, Math.min(1, near)) * Math.PI * 0.5), now, 0.06);
+  });
+  // Throttle opens the exhaust: dirtier, brighter and louder
+  exhaustDrive.gain.setTargetAtTime(0.8 + load * 0.5, now, 0.06);
+  exhaustTone.frequency.setTargetAtTime(1500 + level * 1200 + load * 2800, now, 0.07);
+  exhaustBark.gain.setTargetAtTime(3 + load * 5, now, 0.07);
+  engineGain.gain.setTargetAtTime(0.15 + level * 0.04 + load * 0.05, now, 0.06);
+  intakeFilter.frequency.setTargetAtTime(380 + level * 500 + Math.min(speed, 22) * 20, now, 0.12);
+  intakeGain.gain.setTargetAtTime((0.002 + load * 0.022 + level * 0.006) * (inMud ? 1.2 : 1), now, 0.12);
+
+  // Lifting off after pulling hard crackles for a moment
+  if (lastThrottle > 0.6 && throttle < 0.4) {
+    if (level > 0.25 && now > nextPops) {
+      nextPops = now + 1.6;
+      const count = 2 + Math.floor(Math.random() * 3 + level * 3);
+      let at = now + 0.05;
+      for (let i = 0; i < count; i++) {
+        playPop(at, (0.16 + level * 0.3) * (0.5 + Math.random() * 0.5));
+        at += 0.045 + Math.random() * 0.13;
+      }
+    }
     lastThrottle = 0;
   }
-  lastThrottle = Math.max(throttle, lastThrottle - 0.01);
-  intakeFilter.frequency.setTargetAtTime(520 + Math.min(speed, 22) * 32, now, 0.12);
-  intakeGain.gain.setTargetAtTime((0.002 + throttle * 0.014 + rpm * 0.004) * (inMud ? 1.2 : 1), now, 0.12);
+  lastThrottle = Math.max(throttle, lastThrottle - dt * 0.6);
 }
 
 export function playThunder(delay) {
@@ -136,7 +215,7 @@ export function playThunder(delay) {
   const source = audioCtx.createBufferSource();
   const filter = audioCtx.createBiquadFilter();
   const gain = audioCtx.createGain();
-  source.buffer = intakeNoise.buffer;
+  source.buffer = noiseBuffer;
   source.loop = true;
   filter.type = 'lowpass';
   filter.frequency.setValueAtTime(420, start);
@@ -164,7 +243,7 @@ export function playCrash(power) {
   const crunch = audioCtx.createBufferSource();
   const filter = audioCtx.createBiquadFilter();
   const crunchGain = audioCtx.createGain();
-  crunch.buffer = intakeNoise.buffer;
+  crunch.buffer = noiseBuffer;
   filter.type = 'lowpass';
   filter.frequency.setValueAtTime(1400 + power * 2600, now);
   filter.frequency.exponentialRampToValueAtTime(160, now + length);
@@ -188,7 +267,8 @@ export function playCrash(power) {
 
 export function playGearShiftSound() {
   if (!audioCtx || !state.engineOn) return;
-  playAirHiss(0.09, 0.42);
+  // A stab of throttle between gears
+  flare = Math.max(flare, 0.14);
   const now = audioCtx.currentTime;
   const oscillator = audioCtx.createOscillator();
   const gain = audioCtx.createGain();
@@ -196,7 +276,7 @@ export function playGearShiftSound() {
   oscillator.frequency.setValueAtTime(185, now);
   oscillator.frequency.exponentialRampToValueAtTime(78, now + 0.16);
   gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.exponentialRampToValueAtTime(0.035, now + 0.018);
+  gain.gain.exponentialRampToValueAtTime(0.07, now + 0.018);
   gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
   oscillator.connect(gain);
   gain.connect(audioCtx.destination);

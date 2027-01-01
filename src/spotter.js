@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { keys, state, walkInput } from './state.js';
 import { camera, controls, scene } from './scene.js';
 import { LOOSE_GROUP, chassisBody, groundMat, truckMat, vehicle, wetWoodMat, world } from './physics.js';
@@ -9,6 +8,7 @@ import { getTrailOffset } from './maps.js';
 import { chassisMesh, createPlayerNameTag } from './vehicle.js';
 import { START_SUPPLIES, fixTire, getBreakdown, isTireDamaged } from './damage.js';
 import { showToast, updateHUD } from './hud.js';
+import { animatePerson, createPerson } from './person.js';
 
 const WALK_SPEED = 4.2;
 const WALK_FORCE = 32;
@@ -28,55 +28,9 @@ for (const other of [groundMat, truckMat, wetWoodMat, spotterMat]) {
   world.addContactMaterial(new CANNON.ContactMaterial(spotterMat, other, { friction: 0, restitution: 0 }));
 }
 
-const lookMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true });
-const shapeCache = new Map();
-
-function block([w, h, d], [x, y, z], hex) {
-  const geometry = new THREE.BoxGeometry(w, h, d).translate(x, y, z);
-  const color = new THREE.Color(hex);
-  const colors = Array.from({ length: geometry.attributes.position.count }, () => color.toArray()).flat();
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  return geometry;
-}
-
-/** One torso plus four limbs per person, so a crowd of spotters stays cheap to draw */
-function getShapes(vest) {
-  if (!shapeCache.has(vest)) {
-    shapeCache.set(vest, {
-      torso: mergeGeometries([
-        block([0.42, 0.56, 0.26], [0, 1.06, 0], vest),
-        block([0.44, 0.06, 0.28], [0, 1.02, 0], 0xf1f5f9),
-        block([0.38, 0.14, 0.24], [0, 0.76, 0], 0x334155),
-        block([0.24, 0.24, 0.24], [0, 1.47, 0], 0xd9a27c),
-        block([0.29, 0.12, 0.29], [0, 1.62, 0], 0xf8fafc),
-        block([0.29, 0.03, 0.12], [0, 1.57, 0.19], 0xf8fafc),
-      ]),
-      arm: mergeGeometries([
-        block([0.12, 0.42, 0.14], [0, -0.19, 0], vest),
-        block([0.11, 0.14, 0.12], [0, -0.45, 0], 0x1f2937),
-      ]),
-      leg: mergeGeometries([
-        block([0.16, 0.56, 0.18], [0, -0.28, 0], 0x334155),
-        block([0.17, 0.16, 0.27], [0, -0.64, 0.04], 0x3b2a1c),
-      ]),
-    });
-  }
-  return shapeCache.get(vest);
-}
-
 function createWalker(name, vest) {
-  const shapes = getShapes(vest);
-  const group = new THREE.Group();
-  const part = (geometry, x, y) => {
-    const mesh = new THREE.Mesh(geometry, lookMaterial);
-    mesh.position.set(x, y, 0);
-    mesh.castShadow = true;
-    group.add(mesh);
-    return mesh;
-  };
-  part(shapes.torso, 0, 0);
-  const arms = [part(shapes.arm, 0.28, 1.3), part(shapes.arm, -0.28, 1.3)];
-  const legs = [part(shapes.leg, 0.11, 0.72), part(shapes.leg, -0.11, 0.72)];
+  const person = createPerson(vest);
+  const { group } = person;
   const nameTag = createPlayerNameTag(name);
   scene.add(group, nameTag);
 
@@ -87,7 +41,7 @@ function createWalker(name, vest) {
   }
   body.isSpotter = true;
   world.addBody(body);
-  return { group, arms, legs, nameTag, body, stride: 0, yaw: 0, goal: new THREE.Vector3(), force: WALK_FORCE, remote: null };
+  return { group, person, nameTag, body, yaw: 0, goal: new THREE.Vector3(), force: WALK_FORCE, remote: null };
 }
 
 function removeWalker({ group, nameTag, body }) {
@@ -128,17 +82,10 @@ world.addEventListener('preStep', () => {
   }
 });
 
-/** Swings the limbs with the distance walked and keeps the name readable from afar */
+/** Moves the figure with the distance walked and keeps the name readable from afar */
 function animateWalker(walker, dt, working) {
-  const { group, arms, legs, nameTag, body } = walker;
-  const speed = Math.hypot(body.velocity.x, body.velocity.z);
-  walker.stride += speed * dt * 2.6;
-  const swing = Math.min(1, speed / 2) * Math.sin(walker.stride) * 0.75;
-  legs[0].rotation.x = swing;
-  legs[1].rotation.x = -swing;
-  const reach = working ? -1.2 + Math.sin(performance.now() * 0.012) * 0.25 : 0;
-  arms[0].rotation.x = working ? reach : -swing;
-  arms[1].rotation.x = working ? reach * 0.9 : swing;
+  const { group, person, nameTag, body } = walker;
+  animatePerson(person, dt, Math.hypot(body.velocity.x, body.velocity.z), working);
   group.rotation.y += Math.atan2(Math.sin(walker.yaw - group.rotation.y), Math.cos(walker.yaw - group.rotation.y)) * Math.min(1, dt * 12);
   nameTag.position.copy(group.position);
   nameTag.position.y += 2.02;

@@ -1,17 +1,17 @@
 import * as THREE from 'three';
-import { isPhone, scene } from './scene.js';
+import { isPhone, particleScale, scene } from './scene.js';
 import { clamp01 } from './maps.js';
-import { activeMap, getMudTrap, getTerrainHeight, isOnMud, snowCover } from './mapBuilder.js';
+import { activeMap, getMudTrap, getTerrainHeight, getWaterDepth, isOnMud, snowCover } from './mapBuilder.js';
 import { getWeatherKind, spawnTireRut } from './effects.js';
 import { spawnPieces } from './crash.js';
+import { spawnPuff } from './particles.js';
 
 const GRAVITY = 9.8;
 const SPRAY_INTERVAL = 0.07;
 const RUT_SPACING = 0.7;
-const MAX_CLODS = isPhone ? 170 : 420;
-const MAX_DUST = isPhone ? 24 : 60;
+const MAX_CLODS = isPhone ? 220 : 420;
 const MUD_COLORS = [0x3a2414, 0x4d311c, 0x5f3f25, 0x2b1a0e].map((hex) => new THREE.Color(hex));
-const WATER_COLORS = [0x788b82, 0x9fb1aa, 0x69756c].map((hex) => new THREE.Color(hex));
+const WATER_COLORS = [0xa9bbb5, 0xc4d2ce, 0x8fa19b].map((hex) => new THREE.Color(hex));
 const SNOW_COLOR = new THREE.Color(0xdfe8f0);
 
 const dummy = new THREE.Object3D();
@@ -31,17 +31,15 @@ function createPool(size, geometry, material) {
 }
 
 const clods = createPool(MAX_CLODS, new THREE.IcosahedronGeometry(0.1, 0), new THREE.MeshLambertMaterial());
-const dust = createPool(
-  MAX_DUST,
-  new THREE.IcosahedronGeometry(0.4, 1),
-  new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.13, depthWrite: false })
-);
+const white = new THREE.Color(0xffffff);
+const MIST_COLOR = new THREE.Color(0xc9d6d4);
+const drift = new THREE.Vector3();
 
 function take(pool, position, size, life) {
   const index = pool.next;
   pool.next = (index + 1) % pool.items.length;
   const item = pool.items[index];
-  Object.assign(item, { size, life, maxLife: life, spin: Math.random() * 6 });
+  Object.assign(item, { size, life, spin: Math.random() * 6 });
   item.position.copy(position);
   pool.mesh.setColorAt(index, color);
   pool.mesh.instanceColor.needsUpdate = true;
@@ -57,12 +55,14 @@ const spread = (amount) => (Math.random() - 0.5) * amount;
  */
 function sprayFromWheel(position, away, outward, surface, power) {
   const wet = surface !== 'dirt';
-  const count = Math.ceil((wet ? 4 : 2) * (0.4 + power) * (isPhone ? 0.6 : 1));
+  const count = Math.ceil((wet ? 4 : 2) * (0.4 + power) * particleScale());
   for (let i = 0; i < count; i++) {
     if (surface === 'mud') color.copy(pick(MUD_COLORS));
     else if (surface === 'water') color.copy(pick(WATER_COLORS));
     else color.setHex(activeMap.trailColor).multiplyScalar(0.6 + Math.random() * 0.5).lerp(SNOW_COLOR, snowCover.value * 0.7);
-    const size = (wet ? 0.35 : 0.2) + Math.random() ** 2 * (wet ? 1.1 : 0.6);
+    const chunk = (wet ? 0.35 : 0.2) + Math.random() ** 2 * (wet ? 1.1 : 0.6);
+    // Water breaks into fine drops, or it looks like flying gravel
+    const size = surface === 'water' ? chunk * 0.28 : chunk;
     const back = (0.8 + Math.random() * 2.6) * (0.35 + power);
     const side = (0.2 + Math.random() * 1.3) * (0.35 + power);
     take(clods, position, size, 1.4).set(
@@ -73,18 +73,26 @@ function sprayFromWheel(position, away, outward, surface, power) {
   }
 }
 
-function raiseDust(position, away) {
-  color.setHex(activeMap.trailColor).lerp(new THREE.Color(0xffffff), 0.08 + snowCover.value * 0.6);
-  take(dust, position, 0.7 + Math.random() * 0.8, 0.9 + Math.random() * 0.7).set(
-    away.x * 0.6 + spread(0.6),
-    0.35 + Math.random() * 0.4,
-    away.z * 0.6 + spread(0.6)
-  );
+function raiseDust(position, away, power) {
+  color.setHex(activeMap.trailColor).lerp(white, 0.12 + snowCover.value * 0.6);
+  drift.set(away.x * 0.9 + spread(0.8), 0.4 + Math.random() * 0.5, away.z * 0.9 + spread(0.8));
+  spawnPuff(position, drift, color, {
+    size: 0.3 + Math.random() * 0.25,
+    life: 1.3 + Math.random() * 1.1,
+    opacity: 0.2 + power * 0.25,
+    growth: 2.4,
+  });
+}
+
+/** Fine spray that hangs over the water behind a wheel */
+function raiseMist(position, away) {
+  drift.set(away.x * 1.4 + spread(0.9), 1 + Math.random() * 0.9, away.z * 1.4 + spread(0.9));
+  spawnPuff(position, drift, MIST_COLOR, { size: 0.22, life: 0.6 + Math.random() * 0.4, opacity: 0.4, growth: 2.2, drag: 2.2 });
 }
 
 function getSurface(x, z) {
-  if ((activeMap.waterZones || []).some((zone) => Math.hypot(x - zone.x, z - zone.z) < zone.r)) return 'water';
-  return getMudTrap(x, z) || isOnMud(x, z) ? 'mud' : 'dirt';
+  if (getWaterDepth(x, z) > 0.1) return 'water';
+  return getMudTrap(x, z) || (isOnMud(x, z) && !activeMap.softSand) ? 'mud' : 'dirt';
 }
 
 /**
@@ -101,8 +109,8 @@ export function updateTyreEffects(timers, dt, { position, forward, speed, spin, 
     // Rear wheels only: they cover the front tracks and halve the decal count
     for (const wheel of wheels.slice(2)) {
       if (!grounded.includes(wheel)) continue;
-      const onMud = isOnMud(wheel.x, wheel.z, 1.15);
-      if (onMud || activeMap.technical || activeMap.id === 'swamp') spawnTireRut(wheel, yaw, onMud);
+      const onSoft = isOnMud(wheel.x, wheel.z, 1.15);
+      if (onSoft || activeMap.technical) spawnTireRut(wheel, yaw, onSoft && !activeMap.softSand);
     }
   }
 
@@ -121,7 +129,11 @@ export function updateTyreEffects(timers, dt, { position, forward, speed, spin, 
     const outward = new THREE.Vector3(forward.z, 0, -forward.x).multiplyScalar(index % 2 ? 1 : -1);
     const from = new THREE.Vector3(wheel.x, wheel.y - wheel.radius * 0.7, wheel.z).addScaledVector(away, wheel.radius * 0.7);
     if (surface !== 'dirt' || Math.random() < 0.35 + power) sprayFromWheel(from, away, outward, surface, power);
-    if (surface === 'dirt' && dry && index >= 2 && Math.random() < power) raiseDust(from, away);
+    if (surface === 'water' && Math.random() < 0.4 + power) {
+      raiseMist(from, away);
+      raiseMist(from, away);
+    }
+    if (surface === 'dirt' && dry && index >= 2 && Math.random() < power) raiseDust(from, away, power);
     if (inTrap && Math.random() < 0.25) spawnPieces(from, 1, [0xa57d4f, 0x8a6238, 0x6a4a2c], 4);
   }
 }
@@ -136,7 +148,7 @@ function updatePool(pool, dt, move) {
       pool.mesh.setMatrixAt(index, hidden);
       return;
     }
-    dummy.scale.setScalar(move(item, 1 - item.life / item.maxLife));
+    dummy.scale.setScalar(move(item));
     dummy.position.copy(item.position);
     dummy.rotation.set(item.spin + item.life * 8, item.spin, item.life * 5);
     dummy.updateMatrix();
@@ -158,10 +170,5 @@ export function updateWheelSpray(dt) {
       }
     }
     return item.size * Math.min(1, item.life * 3);
-  });
-  updatePool(dust, dt, (item, age) => {
-    item.velocity.multiplyScalar(Math.max(0, 1 - 1.4 * dt));
-    item.position.addScaledVector(item.velocity, dt);
-    return item.size * Math.sin(Math.PI * Math.sqrt(age));
   });
 }

@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { playCrash } from './audio.js';
 import { addShake, scene } from './scene.js';
+import { spawnPuff } from './particles.js';
 
 const MAX_PIECES = 160;
-const MAX_PUFFS = 48;
 const GRAVITY = 9.8;
 const dummy = new THREE.Object3D();
 const tint = new THREE.Color();
@@ -22,11 +22,6 @@ function createPool(size, geometry, material) {
 }
 
 const pieces = createPool(MAX_PIECES, new THREE.BoxGeometry(0.12, 0.05, 0.16), new THREE.MeshLambertMaterial());
-const puffs = createPool(
-  MAX_PUFFS,
-  new THREE.IcosahedronGeometry(0.5, 1),
-  new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.5, depthWrite: false })
-);
 
 function spawn(pool, position, velocity, size, life, color) {
   const index = pool.next;
@@ -48,30 +43,32 @@ export function spawnPieces(position, count, colors, power = 6) {
 
 export function spawnPuffs(position, count, colors, size = 1) {
   for (let i = 0; i < count; i++) {
-    spawn(puffs, position, scatter(3 * size, 2.2 * size), size * (0.6 + Math.random() * 0.7), 0.5 + Math.random() * 0.6, pick(colors));
+    spawnPuff(position, scatter(3 * size, 2.2 * size), tint.setHex(pick(colors)), {
+      size: size * (0.25 + Math.random() * 0.25),
+      life: 0.7 + Math.random() * 0.7,
+      opacity: 0.6,
+      growth: 2,
+      drag: 2.5,
+    });
   }
 }
 
 export function updateCrashEffects(dt) {
-  for (const pool of [pieces, puffs]) {
-    let changed = false;
-    pool.items.forEach((item, index) => {
-      if (item.life <= 0) return;
-      changed = true;
-      item.life -= dt;
-      const left = Math.max(0, item.life / item.maxLife);
-      if (pool === pieces) item.velocity.y -= GRAVITY * dt;
-      else item.velocity.multiplyScalar(Math.max(0, 1 - 2.5 * dt));
-      item.position.addScaledVector(item.velocity, dt);
-      dummy.position.copy(item.position);
-      dummy.rotation.set(item.spin + item.life * 9, item.spin * 2, item.life * 7);
-      // Puffs swell first, then shrink away
-      dummy.scale.setScalar(item.size * (pool === pieces ? Math.min(1, left * 3) : Math.sin(Math.PI * Math.sqrt(1 - left))));
-      dummy.updateMatrix();
-      pool.mesh.setMatrixAt(index, dummy.matrix);
-    });
-    if (changed) pool.mesh.instanceMatrix.needsUpdate = true;
-  }
+  let changed = false;
+  pieces.items.forEach((item, index) => {
+    if (item.life <= 0) return;
+    changed = true;
+    item.life -= dt;
+    const left = Math.max(0, item.life / item.maxLife);
+    item.velocity.y -= GRAVITY * dt;
+    item.position.addScaledVector(item.velocity, dt);
+    dummy.position.copy(item.position);
+    dummy.rotation.set(item.spin + item.life * 9, item.spin * 2, item.life * 7);
+    dummy.scale.setScalar(item.size * Math.min(1, left * 3));
+    dummy.updateMatrix();
+    pieces.mesh.setMatrixAt(index, dummy.matrix);
+  });
+  if (changed) pieces.mesh.instanceMatrix.needsUpdate = true;
 }
 
 const flash = document.createElement('div');

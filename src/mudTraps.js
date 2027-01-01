@@ -1,12 +1,13 @@
 import * as THREE from 'three';
+import { getBarkTexture } from './materials.js';
 
-const WOOD_COLORS = [0x6b4a2f, 0x7d5a3a, 0x594028, 0x8a6a45];
+const WOOD_COLORS = [0x8a6444, 0x9a7350, 0x77583c, 0xa5825a];
 const CHIP_COLORS = [0xa57d4f, 0x8a6238, 0xc29a66, 0x6a4a2c];
 
 const logGeometry = new THREE.CylinderGeometry(0.5, 0.5, 1, 9).rotateX(Math.PI / 2);
 const chipGeometry = new THREE.BoxGeometry(1, 1, 1);
 const twigGeometry = new THREE.CylinderGeometry(0.5, 0.35, 1, 5).rotateX(Math.PI / 2);
-const woodMaterial = new THREE.MeshStandardMaterial({ roughness: 0.94 });
+const woodMaterial = new THREE.MeshStandardMaterial({ roughness: 0.94, map: getBarkTexture() });
 
 /** Log walls along a deep mud pool, wings that close the way around it, and floating wood */
 export function createMudTrapScenery({ from, to }, { map, wallOffset, heightAt, rand }) {

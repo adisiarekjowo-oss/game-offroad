@@ -1,15 +1,15 @@
 import * as THREE from 'three';
 import { getWeatherLabel, state } from './state.js';
 import { playThunder } from './audio.js';
-import { camera, hemiLight, isPhone, scene, sun } from './scene.js';
+import { camera, hemiLight, particleScale, renderer, scene, sun } from './scene.js';
 import { activeMap, getTerrainHeight, waterRipples, snowCover } from './mapBuilder.js';
 import { chassisMesh } from './vehicle.js';
+import { spawnPuff } from './particles.js';
+import { setClouds, updateSky } from './sky.js';
 import { showToast, updateHUD } from './hud.js';
 
 let weatherEffect = null;
-let weatherEffectPositions = null;
 let weatherEffectKind = 'clear';
-const smokeParticles = [];
 const MAX_RUTS = 320;
 const RUT_LIFE = 45;
 const rutTime = { value: 0 };
@@ -66,44 +66,23 @@ export function updateTireRuts(dt) {
 }
 let waterRippleTime = 0;
 
-const smokeGeo = new THREE.SphereGeometry(0.16, 6, 6);
-export function spawnSmoke() {
-  const mat = new THREE.MeshBasicMaterial({
-    color: 0xd1d5db,
-    transparent: true,
-    opacity: 0.45,
-  });
-  const p = new THREE.Mesh(smokeGeo, mat);
-  const exhaustOffset = new THREE.Vector3(0.65, 0.08, -2.25).applyQuaternion(chassisMesh.quaternion);
-  p.position.copy(chassisMesh.position).add(exhaustOffset);
-  scene.add(p);
-  smokeParticles.push({
-    mesh: p,
-    life: 0,
-    maxLife: 0.75 + Math.random() * 0.45,
-    vel: new THREE.Vector3(
-      (Math.random() - 0.5) * 0.35,
-      0.85 + Math.random() * 0.45,
-      (Math.random() - 0.5) * 0.35
-    ),
-  });
-}
+const exhaust = new THREE.Vector3();
+const drift = new THREE.Vector3();
+const smokeColor = new THREE.Color();
 
-export function updateSmoke(dt) {
-  for (let i = smokeParticles.length - 1; i >= 0; i--) {
-    const sp = smokeParticles[i];
-    sp.life += dt;
-    if (sp.life >= sp.maxLife) {
-      scene.remove(sp.mesh);
-      sp.mesh.material.dispose();
-      smokeParticles.splice(i, 1);
-      continue;
-    }
-    sp.mesh.position.addScaledVector(sp.vel, dt);
-    const ratio = sp.life / sp.maxLife;
-    sp.mesh.scale.setScalar(1 + ratio * 2.1);
-    sp.mesh.material.opacity = (1 - ratio) * 0.45;
-  }
+/** One puff from the tailpipe; a hard-working diesel smokes darker and thicker */
+export function spawnSmoke() {
+  const load = state.throttle * state.rpm;
+  exhaust.set(0.65, 0.08, -2.25).applyQuaternion(chassisMesh.quaternion).add(chassisMesh.position);
+  drift.set((Math.random() - 0.5) * 0.5, 0.75 + Math.random() * 0.4, (Math.random() - 0.5) * 0.5);
+  smokeColor.setHex(0xc3c7cc).multiplyScalar(1 - load * 0.7);
+  spawnPuff(exhaust, drift, smokeColor, {
+    size: 0.13,
+    life: 0.9 + Math.random() * 0.6,
+    opacity: 0.3 + load * 0.35,
+    growth: 3,
+    drag: 0.8,
+  });
 }
 
 export function updateWaterRipples(dt) {
@@ -111,6 +90,9 @@ export function updateWaterRipples(dt) {
   for (const ripple of waterRipples) {
     const pulse = 1 + Math.sin(waterRippleTime * 1.7 + ripple.phase) * 0.08;
     ripple.mesh.scale.set(pulse, 1, pulse);
+    // Rings drift with the river, so drivers can read its direction
+    const travel = 9;
+    ripple.mesh.position.x = ripple.from + Math.sign(ripple.flow) * ((waterRippleTime * Math.abs(ripple.flow) + ripple.phase) % travel) - Math.sign(ripple.flow) * travel * 0.5;
     ripple.mesh.material.opacity = 0.12 + (Math.sin(waterRippleTime + ripple.phase) + 1) * 0.045;
   }
 }
@@ -140,7 +122,6 @@ export function applyWeatherPreset(weather, notify = false) {
     weatherEffect.geometry.dispose();
     weatherEffect.material.dispose();
     weatherEffect = null;
-    weatherEffectPositions = null;
   }
   const rainy = kind === 'rain' || kind === 'storm';
   weatherEffectKind = kind;
@@ -158,6 +139,7 @@ export function applyWeatherPreset(weather, notify = false) {
   sun.intensity = time === 'night' ? 0.14 : activeMap.sunIntensity * (time === 'evening' ? 0.82 : 1) * (rainy ? 0.72 : kind === 'hot' ? 1.3 : 1);
   sun.color.setHex(time === 'night' ? 0x9db8e8 : time === 'evening' ? 0xffc18c : 0xfff1d6);
 
+  setClouds(kind, time);
   snowCover.value = kind === 'snow' ? 1 : 0;
   calmSky.copy(baseSky);
   calmLight = hemiLight.intensity;
@@ -165,36 +147,99 @@ export function applyWeatherPreset(weather, notify = false) {
   bolt.visible = false;
 
   if (rainy || kind === 'snow') {
-    const heavy = kind === 'storm' ? 2800 : rainy ? 1700 : 300;
-    const particleCount = isPhone ? Math.round(heavy * 0.55) : heavy;
-    const vertexCount = rainy ? particleCount * 2 : particleCount;
-    const positions = new Float32Array(vertexCount * 3);
-    for (let i = 0; i < vertexCount; i++) {
-      positions[i * 3] = (Math.random() - 0.5) * 55;
-      positions[i * 3 + 1] = Math.random() * 38 - 8;
-      positions[i * 3 + 2] = (Math.random() - 0.5) * 55;
-      // Odd vertices are the lower end of the streak before them
-      if (rainy && i % 2 === 1) {
-        positions[i * 3] = positions[i * 3 - 3] + 0.18;
-        positions[i * 3 + 1] = positions[i * 3 - 2] - 1.7;
-        positions[i * 3 + 2] = positions[i * 3 - 1];
-      }
-    }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const material = rainy
-      ? new THREE.LineBasicMaterial({ color: 0xc4d8e6, transparent: true, opacity: 0.48 })
-      : new THREE.PointsMaterial({ color: 0xf1f5f2, size: 0.16, transparent: true, opacity: 0.82 });
-    weatherEffect = rainy
-      ? new THREE.LineSegments(geometry, material)
-      : new THREE.Points(geometry, material);
-    weatherEffect.frustumCulled = false;
-    weatherEffectPositions = positions;
+    weatherEffect = createFall(rainy, kind === 'storm' ? 2800 : rainy ? 1700 : 900);
     scene.add(weatherEffect);
   }
 
   if (notify) showToast(`Cuaca: ${getWeatherLabel()}`);
   updateHUD();
+}
+
+const FALL_BOX = new THREE.Vector3(55, 38, 55);
+const fallOffset = new THREE.Vector3();
+const fallCenter = new THREE.Vector3();
+
+/** Rain streaks or snowflakes in a box that wraps around the camera; the GPU does all the moving */
+function createFall(rainy, count) {
+  const ends = rainy ? 2 : 1;
+  const positions = new Float32Array(count * ends * 3);
+  const details = new Float32Array(count * ends * 2);
+  for (let i = 0; i < count; i++) {
+    const spot = [Math.random() * FALL_BOX.x, Math.random() * FALL_BOX.y, Math.random() * FALL_BOX.z];
+    const seed = Math.random();
+    for (let end = 0; end < ends; end++) {
+      positions.set(spot, (i * ends + end) * 3);
+      details.set([end, seed], (i * ends + end) * 2);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('detail', new THREE.BufferAttribute(details, 2));
+  const material = new THREE.ShaderMaterial({
+    defines: rainy ? { RAIN: 1 } : {},
+    uniforms: THREE.UniformsUtils.merge([
+      THREE.UniformsLib.fog,
+      {
+        box: { value: FALL_BOX },
+        offset: { value: fallOffset },
+        center: { value: fallCenter },
+        time: { value: 0 },
+        pointScale: { value: 1 },
+        tint: { value: new THREE.Color(rainy ? 0xc4d8e6 : 0xf1f5f2) },
+        opacity: { value: rainy ? 0.48 : 0.85 },
+      },
+    ]),
+    vertexShader: `
+      attribute vec2 detail;
+      uniform vec3 box;
+      uniform vec3 offset;
+      uniform vec3 center;
+      uniform float time;
+      uniform float pointScale;
+      varying float vFade;
+      #include <fog_pars_vertex>
+      void main() {
+        vec3 spot = mod(position + offset - center, box) - box * 0.5 + center;
+        #ifdef RAIN
+          spot += vec3(0.18, -1.7, 0.0) * detail.x * (0.7 + 0.5 * detail.y);
+        #else
+          spot.xz += 0.5 * vec2(sin(time * 0.7 + detail.y * 40.0), cos(time * 0.5 + detail.y * 70.0));
+        #endif
+        vec4 mvPosition = viewMatrix * vec4(spot, 1.0);
+        // Nothing falls right in front of the lens or inside the cabin
+        vFade = smoothstep(1.2, 3.5, length(mvPosition.xyz));
+        #ifdef RAIN
+          vFade *= 1.0 - 0.6 * detail.x;
+        #endif
+        gl_Position = projectionMatrix * mvPosition;
+        gl_PointSize = max(1.5, (0.1 + 0.09 * detail.y) * pointScale / max(0.1, -mvPosition.z));
+        #include <fog_vertex>
+      }`,
+    fragmentShader: `
+      uniform vec3 tint;
+      uniform float opacity;
+      varying float vFade;
+      #include <fog_pars_fragment>
+      void main() {
+        float alpha = opacity * vFade;
+        #ifndef RAIN
+          alpha *= 1.0 - smoothstep(0.15, 0.5, length(gl_PointCoord - 0.5));
+        #endif
+        gl_FragColor = vec4(tint, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`,
+    transparent: true,
+    depthWrite: false,
+    fog: true,
+  });
+  // merge() copied the vectors, so link the shared ones again
+  material.uniforms.offset.value = fallOffset;
+  material.uniforms.center.value = fallCenter;
+  const fall = rainy ? new THREE.LineSegments(geometry, material) : new THREE.Points(geometry, material);
+  fall.frustumCulled = false;
+  return fall;
 }
 
 const BOLT_STEPS = 13;
@@ -246,39 +291,19 @@ function updateLightning(dt) {
 }
 
 export function updateWeatherEffects(dt) {
-  if (!weatherEffect || !weatherEffectPositions) return;
-  const positions = weatherEffectPositions;
+  updateSky(dt, lightningFlash * FLASH_STRENGTH);
+  if (!weatherEffect) return;
   const rain = weatherEffectKind !== 'snow';
   if (rain) updateLightning(dt);
+  // Wrapping the offset keeps the numbers small enough for phone GPUs
+  fallOffset.x = (fallOffset.x + (rain ? 2.5 : 0.4) * dt) % FALL_BOX.x;
+  fallOffset.y = (fallOffset.y - (rain ? 24 : 2.2) * dt) % FALL_BOX.y;
   // Follows the view, which may be on a spotter far from the car
-  weatherEffect.position.set(camera.position.x, camera.position.y - 8, camera.position.z);
-  if (rain) {
-    for (let i = 0; i < positions.length; i += 6) {
-      positions[i + 1] -= 24 * dt;
-      positions[i + 4] -= 24 * dt;
-      positions[i] += 2.5 * dt;
-      positions[i + 3] += 2.5 * dt;
-      if (positions[i + 1] < -8) {
-        const x = (Math.random() - 0.5) * 55;
-        const z = (Math.random() - 0.5) * 55;
-        positions[i] = x;
-        positions[i + 1] = 30 + Math.random() * 12;
-        positions[i + 2] = z;
-        positions[i + 3] = x + 0.18;
-        positions[i + 4] = positions[i + 1] - 1.7;
-        positions[i + 5] = z;
-      }
-    }
-  } else {
-    for (let i = 0; i < positions.length; i += 3) {
-      positions[i + 1] -= 2.2 * dt;
-      positions[i] += Math.sin(performance.now() * 0.0007 + i) * 0.35 * dt;
-      if (positions[i + 1] < -8) {
-        positions[i] = (Math.random() - 0.5) * 55;
-        positions[i + 1] = 28 + Math.random() * 12;
-        positions[i + 2] = (Math.random() - 0.5) * 55;
-      }
-    }
-  }
-  weatherEffect.geometry.attributes.position.needsUpdate = true;
+  fallCenter.copy(camera.position);
+  fallCenter.y += 3;
+  const { geometry, material } = weatherEffect;
+  material.uniforms.time.value += dt;
+  material.uniforms.pointScale.value = renderer.domElement.height * 0.5 * camera.projectionMatrix.elements[5];
+  const { count } = geometry.attributes.position;
+  geometry.setDrawRange(0, Math.round((count / 2) * particleScale()) * 2);
 }

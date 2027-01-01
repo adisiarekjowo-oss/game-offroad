@@ -14,6 +14,11 @@ const MAX_ROPE = 34;
 // Large enough for the longest map, in meters and stages
 const MAX_TRAIL = 1400;
 const MAX_STAGE = 40;
+const MAX_CHAT_LENGTH = 160;
+const CHAT_HISTORY = 30;
+// At most this many messages per player in each window
+const CHAT_BURST = 5;
+const CHAT_WINDOW_MS = 8000;
 const VALID_WEATHER = new Set(
   ['clear', 'hot', 'rain', 'storm', 'snow'].flatMap((kind) => ['day', 'evening', 'night'].map((time) => `${kind}-${time}`))
 );
@@ -142,6 +147,7 @@ io.on('connection', (socket) => {
         raceStartedAt: Date.now() + 10000,
         players: new Map(),
         sessions: new Map(),
+        chat: [],
         dirty: false,
         emptyTimer: null,
       };
@@ -174,7 +180,7 @@ io.on('connection', (socket) => {
     socket.data.roomCode = room.code;
     socket.join(room.code);
 
-    acknowledge({ ok: true, isHost: room.hostId === socket.id, room: publicRoom(room) });
+    acknowledge({ ok: true, isHost: room.hostId === socket.id, room: publicRoom(room), chat: room.chat });
     broadcastRoom(room);
   });
 
@@ -219,6 +225,34 @@ io.on('connection', (socket) => {
     socket.data.lastBump = now;
     const scale = Math.min(1, MAX_BUMP_SPEED / (Math.hypot(x, z) || 1));
     io.to(targetId).emit('bump', { from: socket.id, x: x * scale, z: z * scale });
+  });
+
+  socket.on('chat', (message, acknowledge) => {
+    const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
+    const room = rooms.get(socket.data.roomCode);
+    const player = room?.players.get(socket.id);
+    if (!player || typeof message !== 'string') {
+      reply({ ok: false, error: 'Pesan tidak dapat dikirim.' });
+      return;
+    }
+    // Control characters and line breaks become spaces
+    const text = Array.from(message.slice(0, 1000).replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ').trim()).slice(0, MAX_CHAT_LENGTH).join('');
+    if (!text) {
+      reply({ ok: false, error: 'Pesan kosong.' });
+      return;
+    }
+    const now = Date.now();
+    const recent = (socket.data.chatTimes || []).filter((time) => now - time < CHAT_WINDOW_MS);
+    if (recent.length >= CHAT_BURST) {
+      reply({ ok: false, error: 'Terlalu cepat, tunggu beberapa detik.' });
+      return;
+    }
+    socket.data.chatTimes = [...recent, now];
+    const entry = { id: socket.id, name: player.name, text, time: now };
+    room.chat.push(entry);
+    if (room.chat.length > CHAT_HISTORY) room.chat.shift();
+    io.to(room.code).emit('chat', entry);
+    reply({ ok: true });
   });
 
   socket.on('setWeather', (weather) => {

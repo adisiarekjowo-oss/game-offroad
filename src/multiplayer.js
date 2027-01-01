@@ -21,6 +21,7 @@ import { renderResults, showToast, updateHUD } from './hud.js';
 import { isCleanRun, rankPlayers } from './score.js';
 import { showImpact } from './crash.js';
 import { updateTyreEffects } from './wheelSpray.js';
+import { closeChat, openChat } from './chat.js';
 import { removeRemoteSpotter, syncRemoteSpotter } from './spotter.js';
 
 export const otherPlayers = new Map();
@@ -92,6 +93,7 @@ function removeRemotePlayer(id) {
 export function clearRemotePlayers() {
   for (const id of [...otherPlayers.keys()]) removeRemotePlayer(id);
   for (const light of beamLights) light.visible = false;
+  closeChat();
 }
 
 export function connectMultiplayer(url, name, { weather, startGame, returnToMenu }) {
@@ -170,6 +172,7 @@ export function connectMultiplayer(url, name, { weather, startGame, returnToMenu
         if (joinedRoom) {
           if (result?.ok) {
             handleRoomState(result.room);
+            openChat(socket, result.chat);
             showToast(`Tersambung lagi ke server ${joinedRoom}.`);
           } else {
             leaveWithMessage(`Server ${joinedRoom} sudah tidak tersedia.`);
@@ -188,6 +191,7 @@ export function connectMultiplayer(url, name, { weather, startGame, returnToMenu
         joinedRoom = result.room.roomCode;
         socket.io.reconnectionAttempts(10);
         acceptRoom(result.room);
+        openChat(socket, result.chat);
       }
     );
   });

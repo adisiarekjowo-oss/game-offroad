@@ -3,17 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <title>Low Range 4x4 — Browser Edition</title>
+    <title>Low Range 4x4 — Offroad Indonesia</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <canvas id="game-canvas"></canvas>
 
+    <div id="fps-counter" class="hidden" aria-hidden="true"></div>
+
     <!-- Menu Utama -->
     <div id="menu-overlay" class="overlay">
       <div class="menu-card">
         <h1>LOW RANGE <span>4x4</span></h1>
-        <p class="subtitle">Offroad Technical Simulator • Browser Edition</p>
+        <div class="merah-putih" aria-hidden="true"></div>
+        <p class="subtitle">Selamat Datang di Offroad Indonesia • Event Offroad Nusantara</p>
         <div class="input-group">
           <label for="player-name">Nama Pengemudi</label>
           <input id="player-name" type="text" value="Driver4x4" maxlength="16" />
@@ -43,6 +46,15 @@
             <option value="evening">Sore</option>
             <option value="night">Malam</option>
           </select>
+        </div>
+        <div class="input-group">
+          <label for="graphics-level">Kualitas grafis</label>
+          <select id="graphics-level">
+            <option value="low">Rendah (HP lama)</option>
+            <option value="medium">Sedang</option>
+            <option value="high">Tinggi</option>
+          </select>
+          <label class="check-row"><input id="show-fps" type="checkbox" /> Tampilkan FPS</label>
         </div>
         <div class="menu-buttons">
           <button id="btn-solo" class="btn primary">MULAI SOLO</button>
@@ -149,6 +161,22 @@
           <button id="btn-air-down" class="mini-btn">- PSI (Air Down)</button>
           <button id="btn-air-up" class="mini-btn">+ PSI (Kompresor)</button>
         </div>
+      </div>
+
+      <!-- Kanan: Chat Multiplayer -->
+      <div id="chat" class="hidden">
+        <button type="button" id="chat-toggle" aria-controls="chat-body" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-4 4v-4H4z" /></svg>
+          <span>CHAT</span><b id="chat-unread"></b><i aria-hidden="true"></i>
+        </button>
+        <div id="chat-body">
+          <div id="chat-messages" role="log" aria-live="polite"></div>
+          <form id="chat-form">
+            <input id="chat-input" type="text" maxlength="160" placeholder="Tulis pesan..." aria-label="Pesan chat" autocomplete="off" enterkeyhint="send" />
+            <button type="submit" aria-label="Kirim">➤</button>
+          </form>
+        </div>
+        <div id="chat-peek" class="hidden"></div>
       </div>
 
       <!-- Bawah Tengah: Notifikasi Interaksi -->

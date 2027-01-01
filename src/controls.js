@@ -377,6 +377,9 @@ function startGame(badge) {
       ? `SERVER ${state.roomCode} · ${state.isHost ? 'HOST' : 'PEMAIN'} · ${getWeatherLabel()}`
       : 'SOLO';
   }
+  if (state.mode === 'solo') {
+    showToast('Selamat datang di Offroad Indonesia! Baca rambu AWAS, pelan-pelan, dan hitung jalurmu.', 5500);
+  }
   if (state.mode === 'mp') {
     if (state.playerNameTag) scene.remove(state.playerNameTag);
     state.playerNameTag = createPlayerNameTag(state.playerName);

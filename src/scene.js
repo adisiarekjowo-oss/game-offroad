@@ -15,8 +15,32 @@ const readStored = () => {
     return 0;
   }
 };
-const quality = isPhone ? createQualityControl(MAX_PIXEL_RATIO, readStored()) : null;
-renderer.setPixelRatio(quality?.ratio ?? MAX_PIXEL_RATIO);
+
+// Medium is tuned for phones and high for computers; phones still lower the pixel ratio by themselves
+const GRAPHICS = {
+  low: { maxRatio: isPhone ? 1.25 : 1, shadow: 512, particles: 0.35, detail: 6 },
+  medium: { maxRatio: isPhone ? 2 : 1.5, shadow: 1024, particles: 0.6, detail: 14 },
+  high: { maxRatio: 2, shadow: 1024, particles: 1, detail: 24 },
+};
+const GRAPHICS_KEY = 'offroad-graphics';
+function readLevel() {
+  try {
+    const stored = localStorage.getItem(GRAPHICS_KEY);
+    if (Object.hasOwn(GRAPHICS, stored)) return stored;
+  } catch {
+    // Falls through to the default
+  }
+  return isPhone ? 'medium' : 'high';
+}
+let level = readLevel();
+export const getGraphicsLevel = () => level;
+/** Share of the full particle count, from 0 to 1 */
+export const particleScale = () => GRAPHICS[level].particles;
+/** Meters around the camera where scenery is drawn in full */
+export const detailRange = () => GRAPHICS[level].detail;
+const maxRatio = () => Math.min(MAX_PIXEL_RATIO, GRAPHICS[level].maxRatio);
+let quality = isPhone ? createQualityControl(maxRatio(), readStored()) : null;
+renderer.setPixelRatio(quality?.ratio ?? maxRatio());
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.VSMShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -41,7 +65,7 @@ scene.add(hemiLight);
 export const sun = new THREE.DirectionalLight(0xfff1d6, 1.4);
 sun.position.set(40, 60, 25);
 sun.castShadow = true;
-const shadowSize = (ratio) => (isPhone && ratio < 1.5 ? 512 : 1024);
+const shadowSize = (ratio) => (isPhone && level !== 'high' && ratio < 1.5 ? 512 : GRAPHICS[level].shadow);
 sun.shadow.mapSize.setScalar(shadowSize(renderer.getPixelRatio()));
 sun.shadow.radius = 4;
 sun.shadow.blurSamples = 8;
@@ -129,7 +153,7 @@ export function addShake(amount) {
   shake = Math.min(1.2, Math.max(shake, amount));
 }
 
-function applyQuality(ratio) {
+function applyRatio(ratio) {
   renderer.setPixelRatio(ratio);
   const size = shadowSize(ratio);
   if (sun.shadow.mapSize.x !== size) {
@@ -138,10 +162,26 @@ function applyQuality(ratio) {
     sun.shadow.map = null;
     renderer.shadowMap.needsUpdate = true;
   }
+}
+
+function applyQuality(ratio) {
+  applyRatio(ratio);
   try {
     localStorage.setItem(QUALITY_KEY, String(ratio));
   } catch {
     // Private mode has no storage; the quality is measured again next time
+  }
+}
+
+export function setGraphicsLevel(next) {
+  if (!Object.hasOwn(GRAPHICS, next) || next === level) return;
+  level = next;
+  if (isPhone) quality = createQualityControl(maxRatio());
+  applyRatio(quality?.ratio ?? maxRatio());
+  try {
+    localStorage.setItem(GRAPHICS_KEY, level);
+  } catch {
+    // Without storage the choice lasts until the page closes
   }
 }
 

@@ -10,7 +10,7 @@ import {
 import { updateEngineAudio } from './audio.js';
 import { camera, cockpitView, controls, renderFrame, updateCockpitCamera, updateSunShadow } from './scene.js';
 import { chassisBody, vehicle, world } from './physics.js';
-import { activeMap, buildMap, getTerrainHeight, getMudTrap, getTrailHeight, isBypassingTrap, isInRestArea, isOnMud, isOnSlickRock, streamScenery } from './mapBuilder.js';
+import { activeMap, buildMap, getTerrainHeight, getMudTrap, getTrailHeight, getCurrent, getWaterDepth, isBypassingTrap, isInRestArea, isOnMud, isOnSlickRock, streamScenery, updateSceneryDetail } from './mapBuilder.js';
 import {
   chassisMesh,
   loadCarModel,
@@ -23,11 +23,13 @@ import {
   getWeatherGrip,
   getWeatherKind,
   spawnSmoke,
-  updateSmoke,
   updateTireRuts,
   updateWaterRipples,
   updateWeatherEffects,
 } from './effects.js';
+import { updateWind } from './foliage.js';
+import { updateParticles } from './particles.js';
+import { updateFpsCounter } from './graphics.js';
 import { updateTyreEffects, updateWheelSpray } from './wheelSpray.js';
 import { showResults, showToast, updateHUD } from './hud.js';
 import { hitOtherCar, updateRemotePlayers } from './multiplayer.js';
@@ -170,6 +172,7 @@ function getTrouble() {
   if (activeMap.corridor && Math.abs(getTrailOffset(activeMap, x, z)) > activeMap.corridor - 4) {
     return ['Keluar jalur', 0.6];
   }
+  if (getWaterDepth(x, z) > 0.2 && Math.abs(getTrailOffset(activeMap, x, z)) > 9) return ['Hanyut terbawa arus', 0.4];
   if (isBypassingTrap(x, z)) return ['Lumpur wajib dilewati', 0.2];
   if (chassisBody.velocity.length() > 0.8) return null;
   const { x: qx, z: qz } = chassisBody.quaternion;
@@ -207,6 +210,19 @@ function holdParked(broken) {
   parkHeld = hold;
 }
 
+let currentHintTime = 0;
+
+/** The river carries the car downstream; steering against it, or not dawdling, keeps the line */
+function driftWithRiver(dt) {
+  currentHintTime = Math.max(0, currentHintTime - dt);
+  const current = getCurrent(chassisBody.position.x, chassisBody.position.z);
+  if (!current) return;
+  chassisBody.position.x += current * dt;
+  if (currentHintTime > 0) return;
+  currentHintTime = 60;
+  showToast(`Arus deras ke ${current > 0 ? 'kiri' : 'kanan'}! Arahkan mobil sedikit melawan arus.`, 4500);
+}
+
 function updateRestArea() {
   const inside = isInRestArea(chassisBody.position.x, chassisBody.position.z);
   if (inside && !wasInRestArea && !isSpotterOut()) {
@@ -231,6 +247,7 @@ let hudWait = 0;
 
 function animate() {
   requestAnimationFrame(animate);
+  updateFpsCounter();
   const dt = Math.min(clock.getDelta(), 0.05);
   crashCooldown = Math.max(0, crashCooldown - dt);
   effectCooldown = Math.max(0, effectCooldown - dt);
@@ -238,6 +255,9 @@ function animate() {
   state.terrainRecoveryCooldown = Math.max(0, state.terrainRecoveryCooldown - dt);
   updateWaterRipples(dt);
   updateWheelSpray(dt);
+  updateParticles(dt);
+  updateWind(dt);
+  updateSceneryDetail();
   updateTireRuts(dt);
   updateWeatherEffects(dt);
 
@@ -274,10 +294,7 @@ function animate() {
   const inTrap = Boolean(getMudTrap(chassisBody.position.x, chassisBody.position.z));
   const inMud = inTrap || isOnMud(chassisBody.position.x, chassisBody.position.z);
   const onSlickRock = isOnSlickRock(chassisBody.position.z);
-  const inWater = (activeMap.waterZones || []).some(
-    (zone) =>
-      Math.hypot(chassisBody.position.x - zone.x, chassisBody.position.z - zone.z) < zone.r
-  );
+  const inWater = getWaterDepth(chassisBody.position.x, chassisBody.position.z) > 0.15;
   const inWetTerrain = inMud || inWater;
 
   const engineReady = state.engineOn && state.fuel > 0 && state.engineHealth > 0;
@@ -333,7 +350,6 @@ function animate() {
       spawnSmoke();
     }
   }
-  updateSmoke(dt);
 
   // Konsumsi bahan bakar dan suhu: beban tanjakan/lumpur menambah panas, radiator selalu membuang panas.
   if (engineReady && gas) {
@@ -484,6 +500,7 @@ function animate() {
   prevChassisPos.copy(chassisMesh.position);
   streamScenery(chassisBody.position.z, getFocus().z);
   steerSpotter();
+  driftWithRiver(dt);
   holdParked(broken);
   world.step(1 / 60, dt, 6);
   updateWildlife(dt);
