@@ -31,7 +31,7 @@ const DEFAULT_SERVER_URL = import.meta.env.VITE_SAME_ORIGIN
   ? window.location.origin
   : IS_LOCAL
     ? `http://${window.location.hostname}:3001`
-    : 'https://game-offroad-production.up.railway.app';
+    : 'https://offroad-api.indopride.my.id';
 
 document.getElementById('server-url').value = DEFAULT_SERVER_URL;
 
